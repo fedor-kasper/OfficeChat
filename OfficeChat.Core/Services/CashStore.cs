@@ -19,6 +19,7 @@ public sealed class CashStore : IDisposable
         using var create = _db.CreateCommand();
         create.CommandText = """
             PRAGMA journal_mode = WAL;
+            CREATE TABLE IF NOT EXISTS forum_orders (link TEXT PRIMARY KEY, json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS operations (
                 id      TEXT PRIMARY KEY,
                 device  TEXT NOT NULL,
@@ -60,6 +61,23 @@ public sealed class CashStore : IDisposable
         command.Parameters.AddWithValue("$seq", op.Seq);
         command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(op));
         return command.ExecuteNonQuery() > 0;
+    }
+
+    public List<ExternalOrder> ForumOrders(Guid link)
+    {
+        using var cmd = _db.CreateCommand();
+        cmd.CommandText = "SELECT json FROM forum_orders WHERE link=$link";
+        cmd.Parameters.AddWithValue("$link", link.ToString());
+        return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<List<ExternalOrder>>(json) ?? [] : [];
+    }
+
+    public void SaveForumOrders(Guid link, List<ExternalOrder> orders)
+    {
+        using var cmd = _db.CreateCommand();
+        cmd.CommandText = "INSERT OR REPLACE INTO forum_orders(link,json) VALUES($link,$json)";
+        cmd.Parameters.AddWithValue("$link", link.ToString());
+        cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(orders));
+        cmd.ExecuteNonQuery();
     }
 
     public void Dispose() => _db.Dispose();

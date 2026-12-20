@@ -666,7 +666,15 @@ public sealed partial class ChatService
             case PacketSignal when frame.Payload is { } payload:
                 // Служебные пакеты (игры) через сервер — как будто пришли напрямую.
                 var packet = payload.Deserialize<ChatPacket>();
-                if (packet == null || packet.From != from || !packet.Type.StartsWith("game-", StringComparison.Ordinal)) return;
+                if (packet == null || packet.From != from) return;
+                // Старые клиенты при подключённом сервере отправляют запрос через Signal.
+                // Файл возвращаем только на адрес, известный локальному обнаружению.
+                if (packet.Type == ChatPacket.UpdateRequest && sender.Peer is { LanOnline: true })
+                {
+                    UpdatePacketReceived?.Invoke(sender, packet);
+                    return;
+                }
+                if (!packet.Type.StartsWith("game-", StringComparison.Ordinal)) return;
                 GamePacketReceived?.Invoke(sender, packet);
                 break;
         }

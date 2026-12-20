@@ -76,10 +76,11 @@ public static class CashDialogs
     }
 
     /// <summary>Что ввели в окне «Сайт поставщика». Пустой логин — отключить сайт.</summary>
-    public sealed record SiteLinkResult(string Login, string Password, DateTime Since, long? StartBalance, string SiteId = ForumAutoSite.Id);
+    public sealed record SiteLinkResult(string Login, string Password, DateTime Since, long? StartBalance, string SiteId = ForumAutoSite.Id,
+        string ForumLogin = "", string ForumPassword = "");
 
     /// <summary>Подключить поставщика к сайту (Форум-Авто): логин, пароль, с какой даты учитывать, начальный баланс.</summary>
-    public static SiteLinkResult? SiteLink(Window? owner, string login, bool linked, DateTime since, string siteId = ForumAutoSite.Id)
+    public static SiteLinkResult? SiteLink(Window? owner, string login, bool linked, DateTime since, string siteId = ForumAutoSite.Id, string forumLogin = "")
     {
         SiteLinkResult? result = null;
         var window = NewWindow(owner, "Сайт поставщика", 460);
@@ -96,6 +97,16 @@ public static class CashDialogs
         var loginLabel = Label(siteId == AutorusSite.Id ? "Телефон или почта Авторуси" : "Логин");
         siteBox.SelectionChanged += (_, _) => loginLabel.Text = SelectedSite() == AutorusSite.Id ? "Телефон или почта Авторуси" : "Логин";
         var passwordBox = new PasswordBox { MaxLength = 200, Padding = pad };
+        var apiLogin = new TextBox { Text = forumLogin, MaxLength = 100, Padding = pad };
+        var apiPassword = new PasswordBox { MaxLength = 200, Padding = pad };
+        var apiBox = new StackPanel
+        {
+            Visibility = siteId == ForumAutoSite.Id ? Visibility.Visible : Visibility.Collapsed,
+            Children = { Label("Логин API Форума для текущих заказов (необязательно)"), apiLogin,
+                Label(forumLogin.Length > 0 ? "Пароль API (пусто — оставить прежний)" : "Пароль API"), apiPassword,
+                Hint("Чтобы отключить API и оставить только архив, очистите логин API.") },
+        };
+        siteBox.SelectionChanged += (_, _) => apiBox.Visibility = SelectedSite() == ForumAutoSite.Id ? Visibility.Visible : Visibility.Collapsed;
         var sinceBox = new TextBox { Text = since.ToString("dd.MM.yyyy"), Width = 140, Padding = pad, HorizontalAlignment = HorizontalAlignment.Left };
         var balanceBox = new TextBox { Width = 140, Padding = pad, HorizontalAlignment = HorizontalAlignment.Left };
         var isDebt = new CheckBox { Content = "Это наш долг поставщику", IsChecked = true, Margin = new Thickness(0, 4, 0, 4) };
@@ -119,6 +130,8 @@ public static class CashDialogs
             long? balance = null;
             error.Visibility = Visibility.Visible;
             if (name.Length == 0) error.Text = "Введите логин";
+            else if (SelectedSite() == ForumAutoSite.Id && apiLogin.Text.Trim().Length > 0 &&
+                     apiLogin.Text.Trim() != forumLogin && apiPassword.Password.Length == 0) error.Text = "Введите пароль API Форума";
             else if ((!linked || SelectedSite() != siteId) && passwordBox.Password.Length == 0) error.Text = "Введите пароль выбранного сайта";
             else if (!DateTime.TryParseExact(sinceBox.Text.Trim(), "dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture,
                          System.Globalization.DateTimeStyles.None, out var date))
@@ -129,7 +142,7 @@ public static class CashDialogs
             {
                 if (balance.HasValue && isDebt.IsChecked == true) balance = -Math.Abs(balance.Value);
                 if (balance.HasValue && SelectedSite() == FavoritSite.Id && currentBalance.IsChecked == true) date = DateTime.Now;
-                result = new SiteLinkResult(name, passwordBox.Password, date, balance, SelectedSite());
+                result = new SiteLinkResult(name, passwordBox.Password, date, balance, SelectedSite(), apiLogin.Text.Trim(), apiPassword.Password);
                 return true;
             }
             return false;
@@ -157,6 +170,7 @@ public static class CashDialogs
                 loginLabel, loginBox,
                 Hint("Авторусь: можно ввести телефон с +7, скобками и пробелами или почту. Ниже — пароль от сайта, не код из СМС."),
                 Label(linked ? "Пароль (оставьте пустым, чтобы не менять)" : "Пароль"), passwordBox,
+                apiBox,
                 Hint("Пароль хранится в журнале кассы зашифрованным кодом кассы — им пользуются все компьютеры этой кассы."),
                 Label("Учитывать заказы и возвраты с даты"), sinceBox,
                 Label("Начальный баланс, ₽ (необязательно)"), balanceBox, isDebt, currentBalance,
@@ -166,6 +180,10 @@ public static class CashDialogs
                 buttons,
             },
         };
+        var form = window.Content;
+        window.Content = null;
+        window.Content = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        window.MaxHeight = SystemParameters.WorkArea.Height;
         window.Loaded += (_, _) =>
         {
             if (login.Length == 0) loginBox.Focus();

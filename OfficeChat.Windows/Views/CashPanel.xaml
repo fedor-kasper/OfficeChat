@@ -56,6 +56,15 @@
                            Foreground="{StaticResource MutedTextBrush}" />
                 <TextBlock x:Name="SiteBalanceText" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,3" />
                 <TextBlock x:Name="LocalBalanceText" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,5" />
+                <Expander x:Name="ForumOrdersBox" Margin="0,2,0,6" Visibility="Collapsed">
+                    <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl x:Name="ForumOrdersList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate><TextBlock Text="{Binding Summary}" TextWrapping="Wrap" Margin="0,2" /></DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Expander>
                 <Expander x:Name="SitePaymentsBox" Margin="0,2,0,6">
                     <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
                         <ItemsControl x:Name="SitePaymentsList">

@@ -37,8 +37,8 @@ public sealed class UpdateService : IDisposable
     public const string UpdatedArgument = "--updated";
 
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(30);
-    // Не досаждаем одному и тому же компьютеру просьбами: повтор — не раньше чем через 10 минут.
-    private static readonly TimeSpan RequestCooldown = TimeSpan.FromMinutes(10);
+    // Ограничиваем повторные запросы одному и тому же компьютеру.
+    private static readonly TimeSpan RequestCooldown = TimeSpan.FromMinutes(2);
 
     private readonly ChatService _chat;
     private readonly Func<bool> _canRestartNow;
@@ -129,7 +129,7 @@ public sealed class UpdateService : IDisposable
         // Самая новая подписанная сборка для нашей системы у тех, кто в сети.
         var candidate = _chat.People
             .Select(c => c.Peer!)
-            .Where(p => p.IsOnline && p.CanShareUpdate && p.Platform == Platform)
+            .Where(p => p.LanOnline && p.CanShareUpdate && p.Platform == Platform)
             .Select(p => (Peer: p, Version: Version.TryParse(p.AppVersion, out var v) ? v : null))
             .Where(x => x.Version != null && x.Version > CurrentVersion)
             .OrderByDescending(x => x.Version)
@@ -139,7 +139,13 @@ public sealed class UpdateService : IDisposable
         _requested[candidate.Peer.Id] = DateTime.UtcNow;
         Log.Info($"У «{candidate.Peer.Name}» версия {candidate.Version} — просим прислать обновление");
         if (_chat.FindContact(candidate.Peer.Id) is { } contact)
-            _ = _chat.SendPacketAsync(contact, new ChatPacket { Type = ChatPacket.UpdateRequest, Id = Guid.NewGuid() });
+            _ = RequestAsync(contact);
+    }
+
+    private async Task RequestAsync(Contact contact)
+    {
+        if (!await _chat.SendPacketAsync(contact, new ChatPacket { Type = ChatPacket.UpdateRequest, Id = Guid.NewGuid() }))
+            Log.Warn($"Запрос обновления не доставлен «{contact.Title}» по локальной сети");
     }
 
     private void OnPacket(Contact contact, ChatPacket packet)

@@ -64,6 +64,8 @@ public sealed record CashOperation
     [JsonPropertyName("ext")] public string External { get; init; } = "";
     [JsonPropertyName("login")] public string Login { get; init; } = "";
     [JsonPropertyName("secret")] public string Secret { get; init; } = "";
+    [JsonPropertyName("forumLogin")] public string ForumLogin { get; init; } = "";
+    [JsonPropertyName("forumSecret")] public string ForumSecret { get; init; } = "";
     [JsonPropertyName("since")] public DateTimeOffset? Since { get; init; }
     /// <summary>Кто записал: имя в программе и компьютер.</summary>
     [JsonPropertyName("author")] public string Author { get; init; } = "";
@@ -164,6 +166,7 @@ public sealed class Supplier : INotifyPropertyChanged
     public bool SiteBalanceStale { get; set; }
     public string SiteBalanceSource { get; set; } = "";
     public List<ExternalPayment> SitePayments { get; set; } = new();
+    public List<ExternalOrder> ActiveForumOrders { get; set; } = new();
 
     public static string DescribeBalance(long balance) => balance < 0
         ? $"мы должны {Money.Format(-balance)}"
@@ -306,6 +309,8 @@ public sealed class CashEntry
 /// <summary>Заказ на сайте поставщика: номер, когда оформлен, статус и сумма (копейки).</summary>
 public sealed record ExternalOrder(string Number, DateTime Date, string Status, long Sum)
 {
+    public int? ForumStatus { get; init; }
+    public string Summary => $"№{Number} · {DateText} · {Status} · {SumText}";
     public string? ExternalKey { get; init; }
     public string External => ExternalKey ?? "forum:order:" + Number;
     public string DateText => Date.ToString("dd.MM.yyyy HH:mm");

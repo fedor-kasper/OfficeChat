@@ -329,7 +329,9 @@ public sealed partial class ChatService : IDisposable
     public async Task<bool> SendPacketAsync(Contact contact, ChatPacket packet)
     {
         var peer = contact.Peer;
-        if (peer != null && ViaServer(peer.Id)) return SendPacketViaServer(contact, packet);
+        // Сигналы сервера не передают файлы. Оба направления обновления идут по LAN.
+        if (peer != null && packet.Type is not (ChatPacket.UpdateRequest or ChatPacket.UpdatePackage)
+            && ViaServer(peer.Id)) return SendPacketViaServer(contact, packet);
         if (peer == null || peer.Address.Equals(IPAddress.None)) return false;
 
         Stamp(packet);

@@ -226,13 +226,19 @@ public sealed class CashService : IDisposable
     /// Подключить поставщика к сайту: логин, пароль (хранится зашифрованным кодом кассы, уходит на все компьютеры кассы)
     /// и с какой даты учитывать заказы и возвраты. Пустой логин — отключить.
     /// </summary>
-    public void Link(Supplier supplier, string login, string password, DateTime since, string siteId = ForumAutoSite.Id)
+    public void Link(Supplier supplier, string login, string password, DateTime since, string siteId = ForumAutoSite.Id,
+        string forumLogin = "", string forumPassword = "")
     {
         if (login.Length > 0) _ = SupplierSites.Create(siteId); // неизвестный сайт не сохраняем
+        var api = login.Length > 0 && siteId == ForumAutoSite.Id && forumLogin.Length > 0;
+        var secret = api && forumPassword.Length > 0 ? ProtectSecret(forumPassword)
+            : api && supplier.Link?.ForumLogin == forumLogin ? supplier.Link.ForumSecret : "";
+        if (api && secret.Length == 0) throw new SiteException("Введите пароль API Форума");
         Record(new CashOperation
         {
             Kind = CashKind.SupplierLinked, SupplierId = supplier.Id, Name = login.Length > 0 ? siteId : "",
             Login = Clean(login, 100), Secret = login.Length > 0 ? ProtectSecret(password) : "", Since = new DateTimeOffset(since),
+            ForumLogin = api ? forumLogin : "", ForumSecret = secret,
         });
         _siteOrders.Remove(supplier.Id);
         supplier.SiteBalance = null;
@@ -358,6 +364,7 @@ public sealed class CashService : IDisposable
                 supplier.SiteBalance = null;
                 supplier.SiteBalanceUpdatedAt = null;
                 supplier.SitePayments = new();
+                supplier.ActiveForumOrders = new();
             }
             long balance = 0;
             foreach (var entry in supplier.Entries)
@@ -519,25 +526,65 @@ public sealed class CashService : IDisposable
         }
         try
         {
-            var data = await (_site ?? SupplierSites.Create(link.Name)).FetchAsync(link.Login, password, link.Since?.LocalDateTime ?? DateTime.Today, cancel, debug);
+            var start = link.Since?.LocalDateTime ?? DateTime.Today;
+            var useApi = link.Name == ForumAutoSite.Id && link.ForumLogin.Length > 0;
+            var warning = "";
+            var archiveFailed = false;
+            SiteData data;
+            try
+            {
+                data = await (_site ?? SupplierSites.Create(link.Name)).FetchAsync(link.Login, password, start, cancel, debug);
+            }
+            catch (Exception ex) when (useApi && !cancel.IsCancellationRequested && ex is SiteException or HttpRequestException)
+            {
+                archiveFailed = true;
+                warning = "Архив, возвраты и баланс не обновлены. " + ex.Message;
+                data = new SiteData(_siteOrders.GetValueOrDefault(supplier.Id)?.Where(o => o.ForumStatus == null).ToList() ?? [], []);
+            }
+            if (useApi && !_disposed && !cancel.IsCancellationRequested && supplier.Link == link)
+            {
+                var previous = _store.ForumOrders(link.Id);
+                var current = previous;
+                try
+                {
+                    var apiPassword = UnprotectSecret(link.ForumSecret) ?? throw new SiteException("Введите пароль API заново");
+                    current = await new ForumOrdersApi().ReadAsync(link.ForumLogin, apiPassword, start, previous, data.Orders, cancel, debug);
+                    if (_disposed || cancel.IsCancellationRequested || supplier.Link != link) return;
+                    _store.SaveForumOrders(link.Id, current);
+                }
+                catch (SiteException ex)
+                {
+                    if (warning.Length > 0) throw new SiteException(warning + " · " + ex.Message);
+                    warning = ex.Message + ". Статусы API не обновлены";
+                }
+                if (_disposed || cancel.IsCancellationRequested || supplier.Link != link) return;
+                var archived = data.Orders.Select(o => o.Number).ToHashSet();
+                supplier.ActiveForumOrders = current.Where(o => o.ForumStatus is > 0 and < 100 && !archived.Contains(o.Number))
+                    .OrderByDescending(o => o.ForumStatus).ThenByDescending(o => o.Date).ToList();
+                data.Orders.AddRange(current.Where(o => o.ForumStatus is 90 or 100 && !archived.Contains(o.Number)));
+                debug?.Line($"Форум API — активных {supplier.ActiveForumOrders.Count}. {warning}");
+            }
             if (_disposed || cancel.IsCancellationRequested || supplier.Link != link)
             {
                 debug?.Line("Ответ не применён: подключение поставщика изменилось во время загрузки");
                 return;
             }
             _siteOrders[supplier.Id] = data.Orders;
-            supplier.SiteBalance = data.Balance;
-            supplier.SiteBalanceUpdatedAt = DateTime.Now;
-            supplier.SiteBalanceSource = data.BalanceSource;
-            supplier.SiteBalanceStale = false;
-            supplier.SitePayments = data.Payments;
+            if (!archiveFailed)
+            {
+                supplier.SiteBalance = data.Balance;
+                supplier.SiteBalanceUpdatedAt = DateTime.Now;
+                supplier.SiteBalanceSource = data.BalanceSource;
+                supplier.SiteBalanceStale = false;
+                supplier.SitePayments = data.Payments;
+            }
             debug?.Line($"Сверка: сайт={(data.Balance is { } b ? Money.Format(b) : "не получен")}; приложение={Money.Format(supplier.Balance)}");
             var added = ApplyReturns(supplier, data.Returns, debug);
             Rebuild();
             var since = link.Since?.Date ?? DateTime.Today;
             supplier.SiteStatus = $"Сайт: обновлено в {DateTime.Now:HH:mm} — заказов с {since:dd.MM}: {data.Orders.Count}, " +
                                   $"возвратов на баланс: {data.Returns.Count(IsCreditedReturn)}" +
-                                  (added > 0 ? $" (новых: {added})" : "");
+                                  (added > 0 ? $" (новых: {added})" : "") + (warning.Length > 0 ? " · " + warning : "");
             Log.Info($"Касса: сайт {link.Login} — заказов {data.Orders.Count}, возвратов {data.Returns.Count}, новых возвратов {added}");
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
@@ -793,7 +840,7 @@ public sealed class CashService : IDisposable
         op.Amount is >= 0 and <= Money.MaxAmount && op.Name.Length <= 100 && op.Comment.Length <= 500 &&
         op.Author.Length <= 100 && op.Machine.Length <= 100 && (op.Kind != CashKind.Cancel || op.TargetId != Guid.Empty) &&
         op.Balance is >= -Money.MaxAmount and <= Money.MaxAmount && op.External.Length <= 100 && op.Login.Length <= 100 &&
-        op.Secret.Length <= 1000;
+        op.Secret.Length <= 1000 && op.ForumLogin is { Length: <= 100 } && op.ForumSecret is { Length: <= 1000 };
 
     // ---- Шифрование ----
 
