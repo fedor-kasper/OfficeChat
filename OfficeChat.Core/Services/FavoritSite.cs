@@ -19,7 +19,7 @@ public static class SupplierSites
 
     public static ISupplierSite Create(string id) => id switch
     {
-        ForumAutoSite.Id => new ForumAutoSite(),
+        ForumAutoSite.Id => new ForumShopSite(),
         FavoritSite.Id => new FavoritSite(),
         AutorusSite.Id => new AutorusSite(),
         _ => throw new SiteException($"Неизвестный сайт поставщика: {id}. Обновите приложение."),

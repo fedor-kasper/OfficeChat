@@ -21,20 +21,21 @@
         </Style>
     </UserControl.Resources>
 
-    <DockPanel>
+    <ScrollViewer x:Name="PanelScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel>
         <!-- Поставщик и его баланс -->
         <Border DockPanel.Dock="Top" Padding="16,10" BorderBrush="#E2E5EA" BorderThickness="0,0,0,1">
             <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                     <Button Content="🌐 Сайт…" Padding="8,3" FontSize="12" Margin="0,0,6,0" Click="Site_Click"
                             ToolTip="Подключить Форум-Авто, Фаворит или Авторусь" />
                     <Button Content="Корректировка…" Padding="8,3" FontSize="12" Margin="0,0,6,0" Click="Correction_Click"
                             ToolTip="Задать баланс поставщика (например, начать учёт с известной суммы)" />
                     <Button Content="Переименовать" Padding="8,3" FontSize="12" Margin="0,0,6,0" Click="Rename_Click" />
                     <Button x:Name="RemoveButton" Content="Убрать из списка" Padding="8,3" FontSize="12" Click="Remove_Click" />
-                </StackPanel>
+                </WrapPanel>
                 <StackPanel>
-                    <TextBlock x:Name="NameText" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="NameText" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock x:Name="BalanceHint" FontSize="11" Foreground="{StaticResource MutedTextBrush}" TextWrapping="Wrap" />
                 </StackPanel>
             </DockPanel>
@@ -50,12 +51,26 @@
                     <Button x:Name="DebugSiteButton" DockPanel.Dock="Right" Content="🐞 Отладка" Padding="8,2" FontSize="12"
                             Margin="0,0,6,0" Click="DebugSite_Click"
                             ToolTip="Сходить на сайт и сохранить всё, что пришло, в файл для разработчика (пароль туда не попадает)" />
-                    <TextBlock x:Name="SiteTitle" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock x:Name="SiteTitle" TextWrapping="Wrap" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </DockPanel>
                 <TextBlock x:Name="SiteStatusText" FontSize="11" Margin="0,2,0,4" TextWrapping="Wrap"
                            Foreground="{StaticResource MutedTextBrush}" />
-                <TextBlock x:Name="SiteBalanceText" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,3" />
-                <TextBlock x:Name="LocalBalanceText" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,5" />
+                <Border Background="White" CornerRadius="8" Padding="10,8" Margin="0,4,0,8" BorderBrush="#D9E5F4" BorderThickness="1">
+                    <UniformGrid Columns="3">
+                        <StackPanel>
+                            <TextBlock Text="На сайте" Style="{StaticResource Label}" />
+                            <TextBlock x:Name="SiteBalanceText" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Margin="6,0">
+                            <TextBlock Text="В кассе" Style="{StaticResource Label}" />
+                            <TextBlock x:Name="LocalBalanceText" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel ToolTip="Баланс сайта минус баланс кассы. Минус в балансе означает наш долг.">
+                            <TextBlock Text="Сайт − касса" Style="{StaticResource Label}" />
+                            <TextBlock x:Name="DifferenceText" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </UniformGrid>
+                </Border>
                 <Expander x:Name="ForumOrdersBox" Margin="0,2,0,6" Visibility="Collapsed">
                     <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
                         <ItemsControl x:Name="ForumOrdersList">
@@ -79,19 +94,19 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <!-- Заказ ждёт оплаты: красная карточка — сразу видно, что нужно внести, сколько отдали -->
-                                <Border Margin="0,3" Padding="12,8" CornerRadius="8" Background="#FEF2F2"
-                                        BorderBrush="#DC2626" BorderThickness="2">
+                                <Border Margin="0,3" Padding="12,8" CornerRadius="8" Background="#FFFBF2"
+                                        BorderBrush="#F3CB85" BorderThickness="1">
                                     <StackPanel>
                                         <DockPanel>
                                             <TextBlock DockPanel.Dock="Right" Text="{Binding SumText}" FontSize="16" FontWeight="SemiBold"
-                                                       Foreground="#991B1B" VerticalAlignment="Center" />
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                       Foreground="#854307" VerticalAlignment="Center" />
+                                            <WrapPanel VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Number, StringFormat=Заказ №{0}}" FontSize="14" FontWeight="SemiBold"
-                                                           Foreground="#991B1B" Margin="0,0,8,0" />
-                                                <TextBlock Text="{Binding DateText}" FontSize="12" Foreground="#7F1D1D" Margin="0,0,8,0"
+                                                           Foreground="#854307" Margin="0,0,8,0" />
+                                                <TextBlock Text="{Binding DateText}" FontSize="12" Foreground="#70491E" Margin="0,0,8,0"
                                                            VerticalAlignment="Center" />
-                                                <TextBlock Text="{Binding Status}" FontSize="12" Foreground="#7F1D1D" VerticalAlignment="Center" />
-                                            </StackPanel>
+                                                <TextBlock Text="{Binding Status}" FontSize="12" Foreground="#70491E" VerticalAlignment="Center" />
+                                            </WrapPanel>
                                         </DockPanel>
                                         <WrapPanel Margin="0,6,0,0">
                                             <ComboBox SelectedIndex="0" Width="110" Margin="0,0,8,0" SelectionChanged="OrderPayment_Changed">
@@ -102,7 +117,7 @@
                                             <TextBox Width="130" FontSize="15" Padding="4,2" Tag="paid" Margin="0,0,8,0"
                                                      TextChanged="OrderPaid_TextChanged" KeyDown="OrderPaid_KeyDown" />
                                             <Button Content="Записать" Padding="14,4" FontSize="13" Margin="0,0,8,0"
-                                                    Style="{StaticResource FlatButton}" Background="#DC2626" Click="OrderRecord_Click" />
+                                                    Style="{StaticResource FlatButton}" Background="#2163C9" Click="OrderRecord_Click" />
                                             <Button Content="Не оплачиваем…" Padding="8,3" FontSize="11" Margin="0,0,8,0" Click="SkipOrder_Click" />
                                             <TextBlock Tag="preview" FontSize="12" VerticalAlignment="Center" />
                                         </WrapPanel>
@@ -123,11 +138,11 @@
                         <TextBlock Text="Баланс" FontSize="11" HorizontalAlignment="Right" Foreground="{StaticResource MutedTextBrush}" />
                         <TextBlock x:Name="BalanceText" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Right" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <WrapPanel VerticalAlignment="Center">
                         <Button x:Name="DeliveryTab" Content="🚚 Поставка" Style="{StaticResource Tab}" Tag="Delivery" Click="Tab_Click" />
                         <Button x:Name="ReturnTab" Content="↩ Возврат товара" Style="{StaticResource Tab}" Tag="Return" Click="Tab_Click" />
                         <Button x:Name="PayoutTab" Content="💰 Погашение" Style="{StaticResource Tab}" Tag="Payout" Click="Tab_Click" />
-                    </StackPanel>
+                    </WrapPanel>
                 </DockPanel>
 
                 <TextBlock x:Name="TabHint" FontSize="12" Margin="0,8,0,8" TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}" />
@@ -176,8 +191,8 @@
         </Border>
 
         <!-- История поставщика: сначала новые -->
-        <Grid>
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <TextBlock Text="История операций" FontSize="15" FontWeight="SemiBold" Margin="16,12,16,0" />
+        <Grid MinHeight="64">
                 <ItemsControl x:Name="History" Margin="14,8">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
@@ -222,9 +237,9 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-            </ScrollViewer>
             <TextBlock x:Name="EmptyText" Text="Записей пока нет" HorizontalAlignment="Center" VerticalAlignment="Center"
                        Foreground="{StaticResource MutedTextBrush}" IsHitTestVisible="False" />
         </Grid>
-    </DockPanel>
+    </StackPanel>
+    </ScrollViewer>
 </UserControl>

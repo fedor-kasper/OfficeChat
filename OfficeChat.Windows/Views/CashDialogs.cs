@@ -88,7 +88,7 @@ public static class CashDialogs
         TextBlock Hint(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Muted };
         Thickness pad = new(4, 3, 4, 3);
         var siteBox = new ComboBox { SelectedIndex = siteId == FavoritSite.Id ? 1 : 0, Padding = pad };
-        siteBox.Items.Add(new ComboBoxItem { Content = "Форум-Авто (itrade.forum-auto.ru)", Tag = ForumAutoSite.Id });
+        siteBox.Items.Add(new ComboBoxItem { Content = ForumAutoSite.Title, Tag = ForumAutoSite.Id });
         siteBox.Items.Add(new ComboBoxItem { Content = "Фаворит — наличный договор (lk.favorit-parts.ru)", Tag = FavoritSite.Id });
         siteBox.Items.Add(new ComboBoxItem { Content = "Авторусь (autorus.ru)", Tag = AutorusSite.Id });
         siteBox.SelectedIndex = siteId == AutorusSite.Id ? 2 : siteId == FavoritSite.Id ? 1 : 0;
@@ -102,7 +102,7 @@ public static class CashDialogs
         var apiBox = new StackPanel
         {
             Visibility = siteId == ForumAutoSite.Id ? Visibility.Visible : Visibility.Collapsed,
-            Children = { Label("Логин API Форума для текущих заказов (необязательно)"), apiLogin,
+            Children = { Label("Логин API Форума для дополнительной сверки (необязательно)"), apiLogin,
                 Label(forumLogin.Length > 0 ? "Пароль API (пусто — оставить прежний)" : "Пароль API"), apiPassword,
                 Hint("Чтобы отключить API и оставить только архив, очистите логин API.") },
         };

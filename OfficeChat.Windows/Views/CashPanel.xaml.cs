@@ -17,6 +17,7 @@ public partial class CashPanel : UserControl
     private static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(0x6B, 0x72, 0x80));
     private static readonly Brush Selected = new SolidColorBrush(Color.FromRgb(0xDB, 0xEA, 0xFE));
 
+    private readonly System.Collections.ObjectModel.ObservableCollection<ExternalOrder> _pending = [];
     private CashService? _cash;
     private Supplier? _supplier;
     private CashKind _kind = CashKind.Delivery;
@@ -24,6 +25,7 @@ public partial class CashPanel : UserControl
     public CashPanel()
     {
         InitializeComponent();
+        PendingList.ItemsSource = _pending;
         foreach (var box in new[] { DueBox, PaidBox, AmountBox, CommentBox })
         {
             if (box != CommentBox) box.TextChanged += (_, _) => UpdatePreview();
@@ -47,10 +49,16 @@ public partial class CashPanel : UserControl
     /// <summary>Показать поставщика (и сразу — в поле суммы).</summary>
     public void Show(Supplier supplier)
     {
-        if (_supplier != supplier) ClearForm();
+        if (_supplier != supplier)
+        {
+            ClearForm();
+            _pending.Clear();
+            ForumOrdersBox.IsExpanded = false;
+            PanelScroll.ScrollToTop();
+        }
         _supplier = supplier;
         Refresh();
-        FocusAmount();
+        if (supplier.PendingOrders.Count == 0) FocusAmount();
     }
 
     public Supplier? Current => _supplier;
@@ -74,20 +82,36 @@ public partial class CashPanel : UserControl
         SiteBox.Visibility = s.Link != null ? Visibility.Visible : Visibility.Collapsed;
         if (s.Link is { } link)
         {
-            SiteTitle.Text = !s.SiteLoaded ? "Заказы с сайта: ещё не загружены"
-                : s.PendingOrders.Count > 0 ? $"Заказы с сайта ждут оплаты: {s.PendingOrders.Count}"
-                : "Нет заказов, ожидающих оплаты";
-            ForumOrdersBox.Visibility = link.Name == ForumAutoSite.Id && link.ForumLogin.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            ForumOrdersBox.Header = $"Текущие заказы Форума — {s.ActiveForumOrders.Count}, можно забрать — {s.ActiveForumOrders.Count(o => o.ForumStatus == 90)}";
+            SiteTitle.Text = !s.SiteLoaded ? "Ждём данные сайта"
+                : s.PendingOrders.Count > 0 ? $"К сверке · {s.PendingOrders.Count} на {Money.Format(s.PendingOrders.Sum(o => o.Sum))}"
+                : "Нет заказов к оплате";
+            ForumOrdersBox.Visibility = link.Name == ForumAutoSite.Id && s.SiteLoaded ? Visibility.Visible : Visibility.Collapsed;
+            var ready = s.ActiveForumOrders.Where(o => o.ForumStatus == 90).ToList();
+            ForumOrdersBox.Header = $"Текущие · {s.ActiveForumOrders.Count}     Готовы · {ready.Count} на {Money.Format(ready.Sum(o => o.Sum))}";
             ForumOrdersList.ItemsSource = s.ActiveForumOrders;
-            SiteStatusText.Text = $"{SupplierSites.Title(link.Name)}, логин {link.Login}, учёт с {link.Since?.LocalDateTime:dd.MM.yyyy HH:mm}" +
+            SiteStatusText.Text = $"{SupplierSites.Title(link.Name)} · учёт с {link.Since?.LocalDateTime:dd.MM.yyyy}" +
                                   (s.SiteStatus.Length > 0 ? " · " + s.SiteStatus : "");
-            SiteBalanceText.Text = s.SiteBalanceText;
-            LocalBalanceText.Text = "В приложении: " + Supplier.DescribeBalance(s.Balance);
+            SiteBalanceText.Text = s.SiteBalance is long value
+                ? Money.FormatSigned(value) + (s.SiteBalanceStale ? " (старый)" : "") : "—";
+            SiteBalanceText.ToolTip = s.SiteBalanceText;
+            if (link.Name == ForumAutoSite.Id && s.SiteBalance != null)
+                SiteStatusText.Text += " · " + s.SiteBalanceSource;
+            LocalBalanceText.Text = Money.FormatSigned(s.Balance);
+            var difference = s.SiteBalanceStale ? null : s.SiteBalance - s.Balance;
+            DifferenceText.Text = difference switch { null => "—", 0 => "Совпадает", long d => Money.FormatSigned(d) };
+            DifferenceText.Foreground = difference switch { null => Muted, 0 => Green, _ => Amber };
             SitePaymentsList.ItemsSource = s.SitePayments;
             SitePaymentsBox.Visibility = link.Name == FavoritSite.Id ? Visibility.Visible : Visibility.Collapsed;
             SitePaymentsBox.Header = $"Оплаты на сайте для сверки: {s.SitePayments.Count} (не добавляются повторно в кассу)";
-            PendingList.ItemsSource = s.PendingOrders;
+            // Не пересоздаём карточки с введённой суммой при фоновой синхронизации.
+            for (int i = _pending.Count - 1; i >= 0; i--)
+                if (!s.PendingOrders.Contains(_pending[i])) _pending.RemoveAt(i);
+            for (int i = 0; i < s.PendingOrders.Count; i++)
+            {
+                var index = _pending.IndexOf(s.PendingOrders[i]);
+                if (index < 0) _pending.Insert(i, s.PendingOrders[i]);
+                else if (index != i) _pending.Move(index, i);
+            }
         }
 
         History.ItemsSource = s.Entries.AsEnumerable().Reverse().ToList();

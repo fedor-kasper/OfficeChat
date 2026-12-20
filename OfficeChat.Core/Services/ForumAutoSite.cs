@@ -14,6 +14,19 @@ public sealed record SiteData(List<ExternalOrder> Orders, List<ExternalReturn> R
 {
     public long? Balance { get; init; }
     public string BalanceSource { get; init; } = "";
+    public string Warning { get; init; } = "";
+    public List<ExternalOrder> ForumOrders { get; init; } = [];
+    public HashSet<string> ForumAliases { get; init; } = [];
+
+    public List<ExternalOrder> MergeForumOrders(IEnumerable<ExternalOrder> api)
+    {
+        var known = Orders.Select(o => o.Number).ToHashSet();
+        var merged = ForumOrders.Concat(api.Where(o => !ForumAliases.Contains(o.Number)))
+            .Where(o => known.Add(o.Number)).ToList();
+        Orders.AddRange(merged.Where(o => o.ForumStatus is 90 or 100));
+        return merged.Where(o => o.ForumStatus is > 0 and < 100)
+            .OrderByDescending(o => o.ForumStatus).ThenByDescending(o => o.Date).ToList();
+    }
     public List<ExternalPayment> Payments { get; init; } = new();
 }
 
@@ -141,7 +154,7 @@ public sealed class SiteException(string message, Exception? inner = null) : Exc
 public sealed class ForumAutoSite : ISupplierSite
 {
     public const string Id = "forum-auto";
-    public const string Title = "Форум-Авто (itrade.forum-auto.ru)";
+    public const string Title = "Форум-Авто (shop.forum-auto.ru)";
 
     private const string Base = "https://itrade.forum-auto.ru";
     private const int MaxArchivePages = 15;

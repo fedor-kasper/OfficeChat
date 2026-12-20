@@ -416,10 +416,12 @@ public sealed class CashService : IDisposable
             if (paid != null) manual.Remove(paid);
             else pending.Add(order);
         }
-        supplier.PendingOrders = pending;
+        supplier.PendingOrders = supplier.Link.Name == ForumAutoSite.Id
+            ? pending.OrderByDescending(o => o.ForumStatus == 90).ToList()
+            : pending;
     }
 
-    private static bool IsCancelledStatus(string status) => status.Contains("Аннулир", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsCancelledStatus(string status) => status.Contains("Аннулир", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Возврат, который поставщик уже зачислил нам на баланс.</summary>
     public static bool IsCreditedReturn(ExternalReturn r) => r.Status.Contains("на баланс", StringComparison.OrdinalIgnoreCase);
@@ -481,7 +483,7 @@ public sealed class CashService : IDisposable
             debug.Line("Поставщик не подключён к сайту (кнопка «🌐 Сайт…»)");
         else
         {
-            debug.Line($"Подключение: сайт {link.Name}, логин «{link.Login}», учёт с {link.Since?.LocalDateTime:dd.MM.yyyy}, " +
+            debug.Line($"Подключение: сайт {link.Name}, учёт с {link.Since?.LocalDateTime:dd.MM.yyyy}, " +
                        $"подключил {link.Author} ({link.Machine}) {link.CreatedAt.LocalDateTime:dd.MM.yyyy HH:mm}");
             debug.Line($"Уже учтены с сайта: {string.Join(", ", supplier.Recorded.DefaultIfEmpty("нет"))}");
             if (_refreshingSites) debug.Line("Внимание: в это время уже шло обычное обновление");
@@ -538,39 +540,45 @@ public sealed class CashService : IDisposable
             catch (Exception ex) when (useApi && !cancel.IsCancellationRequested && ex is SiteException or HttpRequestException)
             {
                 archiveFailed = true;
-                warning = "Архив, возвраты и баланс не обновлены. " + ex.Message;
-                data = new SiteData(_siteOrders.GetValueOrDefault(supplier.Id)?.Where(o => o.ForumStatus == null).ToList() ?? [], []);
+                warning = "Кабинет не обновлён. " + ex.Message;
+                data = new SiteData([], []);
             }
+            if (data.Warning.Length > 0) warning = data.Warning;
+            List<ExternalOrder> current = [];
             if (useApi && !_disposed && !cancel.IsCancellationRequested && supplier.Link == link)
             {
                 var previous = _store.ForumOrders(link.Id);
-                var current = previous;
+                current = previous;
                 try
                 {
                     var apiPassword = UnprotectSecret(link.ForumSecret) ?? throw new SiteException("Введите пароль API заново");
-                    current = await new ForumOrdersApi().ReadAsync(link.ForumLogin, apiPassword, start, previous, data.Orders, cancel, debug);
+                    current = await new ForumOrdersApi().ReadAsync(link.ForumLogin, apiPassword, start,
+                        previous.Where(o => !data.ForumAliases.Contains(o.Number)).ToList(),
+                        [.. data.Orders, .. data.ForumOrders], cancel, debug);
                     if (_disposed || cancel.IsCancellationRequested || supplier.Link != link) return;
                     _store.SaveForumOrders(link.Id, current);
                 }
                 catch (SiteException ex)
                 {
-                    if (warning.Length > 0) throw new SiteException(warning + " · " + ex.Message);
-                    warning = ex.Message + ". Статусы API не обновлены";
+                    if (archiveFailed) throw new SiteException(warning + " · " + ex.Message);
+                    warning = (warning.Length > 0 ? warning + " · " : "") + ex.Message + ". Статусы API не обновлены";
                 }
                 if (_disposed || cancel.IsCancellationRequested || supplier.Link != link) return;
-                var archived = data.Orders.Select(o => o.Number).ToHashSet();
-                supplier.ActiveForumOrders = current.Where(o => o.ForumStatus is > 0 and < 100 && !archived.Contains(o.Number))
-                    .OrderByDescending(o => o.ForumStatus).ThenByDescending(o => o.Date).ToList();
-                data.Orders.AddRange(current.Where(o => o.ForumStatus is 90 or 100 && !archived.Contains(o.Number)));
-                debug?.Line($"Форум API — активных {supplier.ActiveForumOrders.Count}. {warning}");
+                if (archiveFailed)
+                    current.AddRange((_siteOrders.GetValueOrDefault(supplier.Id) ?? []).Concat(supplier.ActiveForumOrders));
             }
             if (_disposed || cancel.IsCancellationRequested || supplier.Link != link)
             {
                 debug?.Line("Ответ не применён: подключение поставщика изменилось во время загрузки");
                 return;
             }
+            if (link.Name == ForumAutoSite.Id)
+            {
+                supplier.ActiveForumOrders = data.MergeForumOrders(current);
+                debug?.Line($"Форум · активных {supplier.ActiveForumOrders.Count}. {warning}");
+            }
             _siteOrders[supplier.Id] = data.Orders;
-            if (!archiveFailed)
+            if (!archiveFailed && data.Warning.Length == 0)
             {
                 supplier.SiteBalance = data.Balance;
                 supplier.SiteBalanceUpdatedAt = DateTime.Now;
@@ -582,7 +590,7 @@ public sealed class CashService : IDisposable
             var added = ApplyReturns(supplier, data.Returns, debug);
             Rebuild();
             var since = link.Since?.Date ?? DateTime.Today;
-            supplier.SiteStatus = $"Сайт: обновлено в {DateTime.Now:HH:mm} — заказов с {since:dd.MM}: {data.Orders.Count}, " +
+            supplier.SiteStatus = $"Сайт: обновлено в {DateTime.Now:HH:mm} — заказов с {since:dd.MM}: {Math.Max(data.Orders.Count, data.ForumOrders.Count)}, " +
                                   $"возвратов на баланс: {data.Returns.Count(IsCreditedReturn)}" +
                                   (added > 0 ? $" (новых: {added})" : "") + (warning.Length > 0 ? " · " + warning : "");
             Log.Info($"Касса: сайт {link.Login} — заказов {data.Orders.Count}, возвратов {data.Returns.Count}, новых возвратов {added}");
