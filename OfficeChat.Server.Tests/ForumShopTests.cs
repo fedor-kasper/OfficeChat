@@ -63,7 +63,7 @@ public class ForumShopTests
         var api = new ExternalOrder("52", DateTime.Today, "Можно забрать", 999) { ForumStatus = 90 };
         var active = data.MergeForumOrders([api, api with { Number = "43" }, api with { Number = "54" }]);
         Assert.Equal(2, active.Count);
-        var ready = Assert.Single(data.Orders.Where(o => o.Number == "51"));
+        var ready = Assert.Single(data.Orders, o => o.Number == "51");
         Assert.Equal(90, ready.ForumStatus);
         Assert.Equal(12030, ready.Sum);
         Assert.Equal("forum:order:51", ready.External);

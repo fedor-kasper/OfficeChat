@@ -81,6 +81,22 @@ public sealed class NotificationManager
             window.FadeOutAndClose();
     }
 
+    public void ShowShipment(Supplier supplier, ExternalOrder order, bool repeat, Action<Supplier, string> open)
+    {
+        var existing = _windows.OfType<ShipmentWindow>().FirstOrDefault(w => w.Supplier == supplier);
+        var window = existing ?? new ShipmentWindow(supplier, open);
+        window.Add(order, repeat);
+        if (existing == null) AddToStack(window);
+        if (existing == null || repeat) System.Media.SystemSounds.Exclamation.Play();
+    }
+
+    public void RefreshShipments(IEnumerable<Supplier> suppliers)
+    {
+        foreach (var window in _windows.OfType<ShipmentWindow>().ToList())
+            if (suppliers.Contains(window.Supplier)) window.Refresh();
+            else window.FadeOutAndClose();
+    }
+
     private void AddToStack<T>(T window) where T : Window, IStackedPopup
     {
         window.SizeChanged += (_, _) => Layout();

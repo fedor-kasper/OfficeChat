@@ -59,6 +59,11 @@ public sealed class CashService : IDisposable
     // Заказы, взятые с сайта, по поставщикам (в журнал попадают, только когда кассир записал оплату).
     private readonly Dictionary<Guid, List<ExternalOrder>> _siteOrders = new();
     private UiTimer? _siteTimer;
+    private UiTimer? _alertTimer;
+    private readonly Dictionary<Guid, Dictionary<string, DateTimeOffset?>> _alerts = new();
+    public event Action<Supplier, ExternalOrder, bool>? ShipmentDue;
+    public bool ManualEntry(Supplier supplier) => _store.ManualEntry(supplier.Id);
+    public void SetManualEntry(Supplier supplier, bool enabled) => _store.SetManualEntry(supplier.Id, enabled);
     private bool _refreshingSites;
     private bool _refreshAgain;
     private bool _disposed;
@@ -106,6 +111,12 @@ public sealed class CashService : IDisposable
         _siteStop = new CancellationTokenSource();
         if (AutoSync)
         {
+            if (ShipmentDue != null)
+            {
+                _alertTimer = new UiTimer { Interval = TimeSpan.FromSeconds(10) };
+                _alertTimer.Tick += (_, _) => CheckShipmentReminders(DateTimeOffset.UtcNow);
+                _alertTimer.Start();
+            }
             // Первый запрос сразу при запуске, дальше — каждые десять минут.
             _siteTimer = new UiTimer { Interval = SiteInterval };
             _siteTimer.Tick += async (_, _) => await RefreshSitesAsync();
@@ -145,6 +156,9 @@ public sealed class CashService : IDisposable
         _timer = null;
         _siteTimer?.Dispose();
         _siteTimer = null;
+        _alertTimer?.Dispose();
+        _alertTimer = null;
+        _alerts.Clear();
         if (_transport != null)
         {
             _transport.Received -= OnReceived;
@@ -361,6 +375,7 @@ public sealed class CashService : IDisposable
             if (previousLinks.GetValueOrDefault(supplier.Id) != supplier.Link)
             {
                 _siteOrders.Remove(supplier.Id);
+                _alerts.Remove(supplier.Id);
                 supplier.SiteBalance = null;
                 supplier.SiteBalanceUpdatedAt = null;
                 supplier.SitePayments = new();
@@ -393,6 +408,58 @@ public sealed class CashService : IDisposable
     }
 
     // ---- Сайты поставщиков ----
+
+    public static bool IsShipment(ExternalOrder order)
+    {
+        if (order.ForumStatus != null) return order.ForumStatus is 90 or 100;
+        var status = order.Status.Trim().ToLowerInvariant().Replace('ё', 'е');
+        return status is "отгружен" or "отгружено" or "выдан" or "продан" or "получен"
+            or "готов" or "готов к выдаче" or "готов к погрузке" or "можно забрать"
+            or "передан в доставку" or "передан курьеру" or "в пути" or "доставляется";
+    }
+
+    private void ObserveShipments(Supplier supplier, DateTimeOffset now)
+    {
+        if (!_settings.CashMode || ShipmentDue == null || !Suppliers.Contains(supplier)) return;
+        // Только локальное состояние: каждое рабочее место показывает своё уведомление.
+        // Нет ключа — ещё не видели отгрузку, null — больше напоминать не нужно.
+        var saved = _alerts.GetValueOrDefault(supplier.Id) ?? _store.Alerts(supplier.Id);
+        var state = _alerts[supplier.Id] = saved ?? new();
+        var changed = saved == null;
+        foreach (var order in supplier.PendingOrders.Where(IsShipment))
+        {
+            if (state.ContainsKey(order.External)) continue;
+            changed = true;
+            if (saved == null && order.Date < now.LocalDateTime.Date &&
+                (order.ForumStatus == 100 || order.Status is "Получен" or "Выдан" or "Продан" or "Отгружен"))
+            {
+                state[order.External] = null;
+                continue;
+            }
+            ShipmentDue(supplier, order, false);
+            state[order.External] = now.AddMinutes(50);
+        }
+        if (changed) _store.SaveAlerts(supplier.Id, state);
+        CheckShipmentReminders(now);
+    }
+
+    public void CheckShipmentReminders(DateTimeOffset now)
+    {
+        if (_disposed || !_settings.CashMode || _siteStop.IsCancellationRequested || ShipmentDue == null) return;
+        foreach (var supplier in Suppliers)
+        {
+            if (!_alerts.TryGetValue(supplier.Id, out var state)) continue;
+            var changed = false;
+            foreach (var (key, due) in state.Where(p => p.Value <= now).ToList())
+            {
+                var order = supplier.PendingOrders.FirstOrDefault(o => o.External == key && IsShipment(o));
+                if (order != null) ShipmentDue(supplier, order, true);
+                state[key] = null;
+                changed = true;
+            }
+            if (changed) _store.SaveAlerts(supplier.Id, state);
+        }
+    }
 
     /// <summary>Ожидающие оплаты заказы: с сайта, не раньше даты начала учёта, не аннулированные и ещё не записанные.</summary>
     private void UpdatePending(Supplier supplier)
@@ -589,6 +656,7 @@ public sealed class CashService : IDisposable
             debug?.Line($"Сверка: сайт={(data.Balance is { } b ? Money.Format(b) : "не получен")}; приложение={Money.Format(supplier.Balance)}");
             var added = ApplyReturns(supplier, data.Returns, debug);
             Rebuild();
+            ObserveShipments(supplier, DateTimeOffset.UtcNow);
             var since = link.Since?.Date ?? DateTime.Today;
             supplier.SiteStatus = $"Сайт: обновлено в {DateTime.Now:HH:mm} — заказов с {since:dd.MM}: {Math.Max(data.Orders.Count, data.ForumOrders.Count)}, " +
                                   $"возвратов на баланс: {data.Returns.Count(IsCreditedReturn)}" +

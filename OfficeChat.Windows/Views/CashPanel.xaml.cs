@@ -57,8 +57,29 @@ public partial class CashPanel : UserControl
             PanelScroll.ScrollToTop();
         }
         _supplier = supplier;
+        ManualToggle.IsChecked = _cash?.ManualEntry(supplier) == true;
+        ManualForm.Visibility = ManualToggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         Refresh();
-        if (supplier.PendingOrders.Count == 0) FocusAmount();
+        if (supplier.PendingOrders.Count == 0 && ManualToggle.IsChecked == true) FocusAmount();
+    }
+
+    public void ShowOrder(string external)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            var order = _pending.FirstOrDefault(o => o.External == external);
+            if (order != null && PendingList.ItemContainerGenerator.ContainerFromItem(order) is FrameworkElement card)
+                card.BringIntoView();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void ManualToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cash == null || _supplier == null) return;
+        var enabled = ManualToggle.IsChecked == true;
+        _cash.SetManualEntry(_supplier, enabled);
+        ManualForm.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        if (enabled) FocusAmount();
     }
 
     public Supplier? Current => _supplier;

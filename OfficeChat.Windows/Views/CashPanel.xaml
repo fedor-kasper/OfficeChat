@@ -131,7 +131,9 @@
         </Border>
 
         <!-- Новая запись -->
-        <Border DockPanel.Dock="Top" Padding="16,12" BorderBrush="#E2E5EA" BorderThickness="0,0,0,1" Background="#FAFBFC">
+        <CheckBox x:Name="ManualToggle" Content="Ручной ввод" Margin="16,10" Click="ManualToggle_Click"
+                  ToolTip="Показать поставку, возврат и погашение для этого поставщика на этом компьютере" />
+        <Border x:Name="ManualForm" Visibility="Collapsed" Padding="16,12" BorderBrush="#E2E5EA" BorderThickness="0,0,0,1" Background="#FAFBFC">
             <StackPanel>
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" HorizontalAlignment="Right">

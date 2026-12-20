@@ -154,6 +154,63 @@ public class CashTests : IDisposable
 
     // ---- Сайт поставщика ----
 
+    [Fact]
+    public async Task Shipment_reminds_once_after_restart_and_keeps_manual_entry_per_supplier()
+    {
+        var site = new FakeSite();
+        site.Orders.Add(new("old", DateTime.Today.AddDays(-2), "Продан", 500) { ForumStatus = 100 });
+        site.Orders.Add(new("ready", DateTime.Today, "Готов к погрузке", 700) { ForumStatus = 90 });
+        site.Orders.Add(new("new", DateTime.Today, "Создан", 900));
+        var events = new List<(string, bool)>();
+        var cash = Create("desk", site: site);
+        cash.ShipmentDue += (_, order, repeat) => events.Add((order.Number, repeat));
+        var supplier = cash.AddSupplier("Форум");
+        Assert.False(cash.ManualEntry(supplier));
+        cash.SetManualEntry(supplier, true);
+        Assert.False(cash.ManualEntry(cash.AddSupplier("Другой")));
+        cash.Link(supplier, "shop", "secret", DateTime.Today.AddDays(-5));
+        await cash.RefreshSitesAsync();
+        cash.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(49));
+        Assert.Equal(("ready", false), Assert.Single(events));
+        cash.Stop();
+        cash.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(51));
+        Assert.Single(events);
+        cash.Dispose();
+        _services.Remove(cash);
+        var restarted = Create("desk", site: site);
+        restarted.ShipmentDue += (_, order, repeat) => events.Add((order.Number, repeat));
+        await restarted.RefreshSitesAsync();
+        Assert.True(restarted.ManualEntry(restarted.Suppliers.Single(s => s.Name == "Форум")));
+        Assert.Single(events);
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(51));
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddHours(2));
+        Assert.Equal(new[] { ("ready", false), ("ready", true) }, events);
+    }
+
+    [Fact]
+    public async Task Shipment_payment_sync_stops_both_reminders()
+    {
+        var site = new FakeSite();
+        var first = Create("one", site: site);
+        var second = Create("two", site: site);
+        var notices = new List<string>();
+        first.ShipmentDue += (_, _, _) => notices.Add("one");
+        second.ShipmentDue += (_, _, _) => notices.Add("two");
+        var supplier = first.AddSupplier("Фаворит");
+        first.Link(supplier, "shop", "secret", DateTime.Today, FavoritSite.Id);
+        Sync();
+        var order = new ExternalOrder("1", DateTime.Today, "Отгружен", 300) { ExternalKey = "favorit:order:1" };
+        site.Orders.Add(order);
+        await first.RefreshSitesAsync();
+        await second.RefreshSitesAsync();
+        Assert.Equal(new[] { "one", "two" }, notices);
+        first.RecordDelivery(supplier, 300, 300, "Оплачено", order.External);
+        Sync();
+        first.CheckShipmentReminders(DateTimeOffset.UtcNow.AddHours(1));
+        second.CheckShipmentReminders(DateTimeOffset.UtcNow.AddHours(1));
+        Assert.Equal(2, notices.Count);
+    }
+
     private sealed class FakeSite : ISupplierSite
     {
         public List<ExternalOrder> Orders { get; } = new();

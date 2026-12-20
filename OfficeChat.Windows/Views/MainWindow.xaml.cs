@@ -126,6 +126,9 @@ public partial class MainWindow : Window
         CashView.Attach(_cash);
         CashView.Closed += ShowReminders;
         _cash.Changed += UpdateCashSidebar;
+        _cash.ShipmentDue += (supplier, order, repeat) =>
+            _notifications.ShowShipment(supplier, order, repeat, OpenShipment);
+        _cash.Changed += () => _notifications.RefreshShipments(_cash.Suppliers);
         _cash.PeersChanged += UpdateCashSidebar;
         ApplyCashMode();
 
@@ -1130,6 +1133,7 @@ public partial class MainWindow : Window
         else
         {
             _cash.Stop();
+            _notifications.RefreshShipments([]);
             if (CashView.IsVisible) ShowReminders();
         }
         UpdateCashSidebar();
@@ -1165,6 +1169,16 @@ public partial class MainWindow : Window
     }
 
     private void SupplierFilter_TextChanged(object sender, TextChangedEventArgs e) => UpdateCashSidebar();
+
+    private void OpenShipment(Supplier supplier, string external)
+    {
+        if (!_settings.CashMode || !_cash.Suppliers.Contains(supplier)) return;
+        ShowFromTray();
+        SupplierFilter.Clear();
+        SuppliersList.SelectedItem = supplier;
+        SuppliersList.ScrollIntoView(supplier);
+        CashView.ShowOrder(external);
+    }
 
     private void SuppliersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {

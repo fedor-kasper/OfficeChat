@@ -19,6 +19,9 @@ public sealed class CashStore : IDisposable
         using var create = _db.CreateCommand();
         create.CommandText = """
             PRAGMA journal_mode = WAL;
+            CREATE TABLE IF NOT EXISTS cash_local (
+                supplier TEXT PRIMARY KEY, manual INTEGER NOT NULL DEFAULT 0, alerts TEXT
+            );
             CREATE TABLE IF NOT EXISTS forum_orders (link TEXT PRIMARY KEY, json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS operations (
                 id      TEXT PRIMARY KEY,
@@ -77,6 +80,47 @@ public sealed class CashStore : IDisposable
         cmd.CommandText = "INSERT OR REPLACE INTO forum_orders(link,json) VALUES($link,$json)";
         cmd.Parameters.AddWithValue("$link", link.ToString());
         cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(orders));
+        cmd.ExecuteNonQuery();
+    }
+
+    public bool ManualEntry(Guid supplier)
+    {
+        using var cmd = _db.CreateCommand();
+        cmd.CommandText = "SELECT manual FROM cash_local WHERE supplier=$id";
+        cmd.Parameters.AddWithValue("$id", supplier.ToString());
+        return cmd.ExecuteScalar() is 1L;
+    }
+
+    public void SetManualEntry(Guid supplier, bool enabled)
+    {
+        using var cmd = _db.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO cash_local(supplier,manual) VALUES($id,$enabled)
+            ON CONFLICT(supplier) DO UPDATE SET manual=excluded.manual
+            """;
+        cmd.Parameters.AddWithValue("$id", supplier.ToString());
+        cmd.Parameters.AddWithValue("$enabled", enabled);
+        cmd.ExecuteNonQuery();
+    }
+
+    public Dictionary<string, DateTimeOffset?>? Alerts(Guid supplier)
+    {
+        using var cmd = _db.CreateCommand();
+        cmd.CommandText = "SELECT alerts FROM cash_local WHERE supplier=$id";
+        cmd.Parameters.AddWithValue("$id", supplier.ToString());
+        return cmd.ExecuteScalar() is string json
+            ? JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset?>>(json) : null;
+    }
+
+    public void SaveAlerts(Guid supplier, Dictionary<string, DateTimeOffset?> alerts)
+    {
+        using var cmd = _db.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO cash_local(supplier,alerts) VALUES($id,$alerts)
+            ON CONFLICT(supplier) DO UPDATE SET alerts=excluded.alerts
+            """;
+        cmd.Parameters.AddWithValue("$id", supplier.ToString());
+        cmd.Parameters.AddWithValue("$alerts", JsonSerializer.Serialize(alerts));
         cmd.ExecuteNonQuery();
     }
 
