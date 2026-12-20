@@ -85,7 +85,7 @@ public sealed partial class ChatLogic
 
     private bool ImportGroup(Guid accountId, ImportedGroup imported, HashSet<Guid> affected)
     {
-        if (imported.Id == Guid.Empty) return false;
+        if (imported.Id == Guid.Empty || ServerProtocol.IsFavoritesId(imported.Id)) return false;
         var accounts = new HashSet<Guid> { accountId };
         var pending = new List<Guid>();
         foreach (var id in imported.MemberIds.Distinct().Take(500))
@@ -128,7 +128,7 @@ public sealed partial class ChatLogic
         var sender = Resolve(message.SenderId);
         if (message.GroupId is { } groupId)
         {
-            if (!db.IsGroupMember(groupId, accountId)) return false;
+            if (ServerProtocol.IsFavoritesId(groupId) || !db.IsGroupMember(groupId, accountId)) return false;
             message.RecipientId = null;
         }
         else if (message.RecipientId is { } recipient)

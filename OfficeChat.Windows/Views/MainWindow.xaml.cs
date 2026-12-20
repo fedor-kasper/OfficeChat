@@ -68,6 +68,7 @@ public partial class MainWindow : Window
         if (session != null)
         {
             _chat.UseServer(session);
+            FavoritesButton.Visibility = Visibility.Visible;
             _chat.ServerStateChanged += UpdateServerStatus;
             _chat.SessionExpired += OnSessionExpired;
             UpdateServerStatus();
@@ -282,6 +283,8 @@ public partial class MainWindow : Window
     // ---- Трей и всплывающие окна ----
 
     /// <summary>Показывает окно (в том числе из трея) и открывает переписку.</summary>
+    private void Favorites_Click(object sender, RoutedEventArgs e) => OpenConversation(_chat.Favorites());
+
     public void OpenConversation(Contact contact)
     {
         Navigate(false);
@@ -383,6 +386,12 @@ public partial class MainWindow : Window
         if (_current == null) return;
 
         ChatTitleText.Text = _current.IsEveryone ? "Сообщение всем" : _current.Title;
+        MuteButton.Visibility = _current.IsFavorites ? Visibility.Collapsed : Visibility.Visible;
+        if (_current.IsFavorites)
+        {
+            ChatStatusText.Text = _chat.IsServerConnected ? "Заметки и файлы на ваших устройствах" : "Ожидаем подключения к серверу";
+            return;
+        }
         UpdateMuteButton();
         if (_current.IsTyping)
         {
@@ -753,6 +762,23 @@ public partial class MainWindow : Window
 
     private static ChatMessage? MessageOf(object sender) => (sender as FrameworkElement)?.DataContext as ChatMessage;
 
+    private void FavoriteMenu_Loaded(object sender, RoutedEventArgs e)
+    {
+        ((MenuItem)sender).Visibility = _chat.IsServerMode && _current is { IsFavorites: false } &&
+            MessageOf(sender) is { IsSystem: false } ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void SaveFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_chat.IsServerMode || MessageOf(sender) is not { IsSystem: false } message) return;
+        try
+        {
+            await _chat.SaveToFavoritesAsync(message);
+            _tray.ShowHint("Избранное", "Сообщение добавлено в избранное");
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Не удалось сохранить в избранное"); }
+    }
+
     private void Image_Click(object sender, MouseButtonEventArgs e)
     {
         if (MessageOf(sender) is { } message) OpenImage(message);
@@ -1038,6 +1064,7 @@ public partial class MainWindow : Window
 
     private void UpdateServerStatus()
     {
+        if (_current?.IsFavorites == true) UpdateChatHeader();
         ServerStatusText.Visibility = Visibility.Visible;
         var connected = _chat.IsServerConnected;
         ServerStatusText.Text = connected ? "● на связи с сервером" : "○ нет связи с сервером — работаем напрямую";
@@ -1304,7 +1331,7 @@ public partial class MainWindow : Window
     private void ContactsList_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
         var contact = (e.OriginalSource as FrameworkElement)?.DataContext as Contact;
-        if (contact == null || contact.IsEveryone)
+        if (contact == null || contact.IsEveryone || contact.IsFavorites)
         {
             e.Handled = true;
             return;

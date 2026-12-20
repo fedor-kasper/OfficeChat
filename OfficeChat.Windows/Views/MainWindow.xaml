@@ -123,6 +123,7 @@
                       Visibility="{Binding CanEdit, Converter={StaticResource BoolToVisibility}}" />
             <MenuItem Header="Копировать текст" Click="CopyMessage_Click"
                       Visibility="{Binding HasText, Converter={StaticResource BoolToVisibility}}" />
+            <MenuItem Header="★ В избранное" Click="SaveFavorite_Click" Loaded="FavoriteMenu_Loaded"/>
             <MenuItem Header="⏰ Напомнить об этом…" Click="RemindAbout_Click" />
             <Separator />
             <MenuItem Header="Удалить у себя" Click="DeleteForMe_Click" />
@@ -176,6 +177,7 @@
                                 <MenuItem Header="Добавить в «Мои стикеры»" Click="SaveSticker_Click" />
                                 <Separator />
                                 <MenuItem Header="Ответить" Click="ReplyMessage_Click" />
+                                <MenuItem Header="★ В избранное" Click="SaveFavorite_Click" Loaded="FavoriteMenu_Loaded"/>
                                 <MenuItem Header="Изменить подпись" Click="EditMessage_Click"
                                           Visibility="{Binding CanEdit, Converter={StaticResource BoolToVisibility}}" />
                                 <MenuItem Header="Удалить у себя" Click="DeleteForMe_Click" />
@@ -391,6 +393,10 @@
 
 
 
+            <Button x:Name="FavoritesButton" DockPanel.Dock="Top" Margin="12,12,12,6" Padding="12,10"
+                    HorizontalContentAlignment="Left" Visibility="Collapsed" Click="Favorites_Click"
+                    Background="{DynamicResource Tint}" Foreground="{DynamicResource Accent}" FontWeight="SemiBold"
+                    Content="★    Избранное" ToolTip="Отправить себе текст, фото или файл на другое устройство"/>
             <DockPanel DockPanel.Dock="Top" Margin="14,8,10,4">
                 <Button DockPanel.Dock="Right" Content="＋ Группа" Padding="8,1" FontSize="12"
                         ToolTip="Создать групповой чат" Click="CreateGroup_Click" />
@@ -483,7 +489,7 @@
                                 Visibility="{Binding CanInviteToGame, Converter={StaticResource BoolToVisibility}}" />
                         <Button Content="👥 Участники" Padding="8,2" Margin="0,0,6,0"
                                 ToolTip="Состав группы, добавить людей, переименовать" Click="GroupMembers_Click"
-                                Visibility="{Binding IsGroup, Converter={StaticResource BoolToVisibility}}" />
+                                Visibility="{Binding CanManageGroup, Converter={StaticResource BoolToVisibility}}" />
                         <Button x:Name="MuteButton" Padding="6,2" Margin="0,0,6,0" FontFamily="Segoe UI Emoji"
                                 Click="ToggleMute_Click" />
                         <Button Content="&#xE74D;" FontFamily="Segoe MDL2 Assets" ToolTip="Очистить переписку" Padding="8,2" Click="ClearConversation_Click" />
@@ -491,7 +497,7 @@
                                 Click="RemoveContact_Click"
                                 Visibility="{Binding CanRemove, Converter={StaticResource BoolToVisibility}}" />
                         <Button Content="Выйти из группы" Padding="8,2" Margin="6,0,0,0" Click="LeaveGroup_Click"
-                                Visibility="{Binding IsGroup, Converter={StaticResource BoolToVisibility}}" />
+                                Visibility="{Binding CanManageGroup, Converter={StaticResource BoolToVisibility}}" />
                     </StackPanel>
                     <StackPanel>
                         <TextBlock x:Name="ChatTitleText" FontSize="19" FontWeight="SemiBold"

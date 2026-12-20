@@ -9,6 +9,16 @@ namespace OfficeChat.Protocol;
 /// </summary>
 public static class ServerProtocol
 {
+    // У всех устройств аккаунта один и тот же личный канал, даже при одновременном создании.
+    public static Guid FavoritesId(Guid owner)
+    {
+        var bytes = System.Security.Cryptography.SHA256.HashData(owner.ToByteArray());
+        "OCSV"u8.CopyTo(bytes);
+        return new Guid(bytes.AsSpan(0, 16));
+    }
+
+    public static bool IsFavoritesId(Guid id) => id.ToByteArray().AsSpan().StartsWith("OCSV"u8);
+
     /// <summary>Версия протокола: растёт при несовместимых изменениях.</summary>
     public const int Version = 1;
 

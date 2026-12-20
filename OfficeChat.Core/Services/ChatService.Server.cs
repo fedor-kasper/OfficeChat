@@ -205,10 +205,13 @@ public sealed partial class ChatService
         }
     }
 
+    private bool _favoritesUnavailable;
+
     private async Task SendToServerAsync(Guid messageId)
     {
         var (contact, message) = FindOwnMessage(messageId);
         if (contact == null || message == null) return; // удалили, пока ждало
+        if (contact.IsFavorites && _favoritesUnavailable) return;
         var dto = new MessageDto
         {
             Id = message.Id,
@@ -254,6 +257,7 @@ public sealed partial class ChatService
             dto.FileId = message.ServerFileId;
         }
 
+        if (contact.IsFavorites && _favoritesUnavailable) return;
         await _connection!.OkAsync(Ops.Send, dto);
         if (message.Status is MessageStatus.Queued or MessageStatus.Sending)
         {
@@ -325,6 +329,8 @@ public sealed partial class ChatService
 
     private async Task OnServerMessageAsync(MessageDto dto)
     {
+        if (dto.GroupId is Guid id && ServerProtocol.IsFavoritesId(id) &&
+            (dto.SenderId != MyId || id != ServerProtocol.FavoritesId(MyId))) return;
         var conversation = dto.GroupId is { } groupId
             ? _groups.GetValueOrDefault(groupId)
             : dto.SenderId == MyId
@@ -693,6 +699,23 @@ public sealed partial class ChatService
 
     private void OnServerGroup(GroupDto dto)
     {
+        if (ServerProtocol.IsFavoritesId(dto.Id))
+        {
+            if (dto.Id != ServerProtocol.FavoritesId(MyId)) return;
+            if (dto.Members.Count != 1 || dto.Members[0].Id != MyId)
+            {
+                _favoritesUnavailable = true;
+                Log.Warn("Синхронизация избранного остановлена из-за неверного состава");
+                return;
+            }
+            if (!_groups.ContainsKey(dto.Id))
+            {
+                var saved = new ChatGroup { Id = dto.Id, Name = "Избранное", Members = [Me] };
+                _store.SaveGroup(saved);
+                AddGroupContact(saved);
+            }
+            return;
+        }
         var members = dto.Members.Select(m => new GroupMember(m.Id, m.Id == MyId ? _settings.DisplayName : m.DisplayName)).ToList();
         foreach (var member in dto.Members.Where(m => m.Id != MyId))
             ContactOfAccount(member.Id, member.DisplayName);

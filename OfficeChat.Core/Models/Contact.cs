@@ -19,6 +19,9 @@ public sealed class Contact : INotifyPropertyChanged
     public bool IsEveryone => Peer == null && Group == null;
 
     public bool IsGroup => Group != null;
+    public bool IsFavorites => Group != null && Protocol.ServerProtocol.IsFavoritesId(Group.Id);
+    public bool CanManageGroup => IsGroup && !IsFavorites;
+    public bool ShowInMobileList => IsConversation && !IsFavorites;
 
     /// <summary>Личная переписка с одним человеком.</summary>
     public bool IsPerson => Peer != null;

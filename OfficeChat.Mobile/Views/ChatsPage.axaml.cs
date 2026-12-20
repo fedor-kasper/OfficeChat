@@ -16,6 +16,7 @@ public partial class ChatsPage : Page
     {
         var chat = MobileSession.Chat;
         if (chat == null) return;
+        MobileApp.SetLight(MobileSession.Settings?.LightWorkspace == true);
         MobileSession.VisibleConversation = null;
         ContactsList.ItemsSource = chat.Contacts;
         MyNameText.Text = MobileSession.Settings?.DisplayName ?? "";
@@ -38,7 +39,12 @@ public partial class ChatsPage : Page
     }
 
     private void OnContactsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) =>
-        EmptyText.IsVisible = MobileSession.Chat?.Contacts.All(c => !c.IsConversation) != false;
+        EmptyText.IsVisible = MobileSession.Chat?.Contacts.All(c => !c.ShowInMobileList) != false;
+
+    private void Favorites_Click(object? sender, RoutedEventArgs e)
+    {
+        if (MobileSession.Chat is { } chat) Shell.Push(new ConversationPage(chat.Favorites()));
+    }
 
     private void UpdateStatus()
     {

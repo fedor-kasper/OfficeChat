@@ -33,13 +33,14 @@ public class MainActivity : AvaloniaMainActivity<MobileApp>
     /// <summary>Открыть камеру; снимок запишется в target. true — снимок сделан.</summary>
     public Task<bool> CapturePhotoAsync(Java.IO.File target)
     {
-        _photo?.TrySetResult(false);
+        if (_photo is { Task.IsCompleted: false }) return Task.FromResult(false);
         var uri = AndroidX.Core.Content.FileProvider.GetUriForFile(this, AndroidPlatform.FilesAuthority, target);
         var intent = new Intent(global::Android.Provider.MediaStore.ActionImageCapture);
         intent.PutExtra(global::Android.Provider.MediaStore.ExtraOutput, uri);
         intent.AddFlags(ActivityFlags.GrantWriteUriPermission | ActivityFlags.GrantReadUriPermission);
-        _photo = new TaskCompletionSource<bool>();
-        StartActivityForResult(intent, PhotoRequest);
+        _photo = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try { StartActivityForResult(intent, PhotoRequest); }
+        catch { _photo = null; throw; }
         return _photo.Task;
     }
 

@@ -35,6 +35,18 @@ public sealed class SettingsPage : Page
             Text = account == null ? "" : $"Логин: {account.Login}\nСервер: {account.ServerName} ({account.ServerHost})",
             Foreground = (IBrush)Avalonia.Application.Current!.FindResource("MutedTextBrush")!, TextWrapping = TextWrapping.Wrap,
         });
+        if (MobileSession.Settings is { } settings)
+        {
+            var light = new CheckBox { Content = "Светлая тема", IsChecked = settings.LightWorkspace };
+            light.IsCheckedChanged += (_, _) =>
+            {
+                if (MobileSession.Settings != settings) return;
+                settings.LightWorkspace = light.IsChecked == true;
+                MobileApp.SetLight(settings.LightWorkspace);
+                SettingsService.Save(settings);
+            };
+            _list.Children.Add(light);
+        }
         _list.Children.Add(Action("Изменить имя", ChangeNameAsync));
         _list.Children.Add(Action("Сменить пароль", ChangePasswordAsync));
         _list.Children.Add(Action("Выйти из аккаунта", SignOutAsync));

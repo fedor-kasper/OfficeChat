@@ -129,7 +129,7 @@ public sealed class RemindersPage : Page
 
         return new Border
         {
-            Background = SolidColorBrush.Parse(reminder.Tint), CornerRadius = new Avalonia.CornerRadius(10),
+            Background = PageHeader.Resource("IncomingBrush"), CornerRadius = new Avalonia.CornerRadius(10),
             BorderBrush = SolidColorBrush.Parse(reminder.Color), BorderThickness = new Avalonia.Thickness(4, 0, 0, 0),
             Padding = new Avalonia.Thickness(12, 10), Child = info, Opacity = reminder.IsDone ? 0.7 : 1,
         };

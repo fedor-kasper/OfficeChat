@@ -53,7 +53,7 @@ public static class Dialogs
                 Content = action.Title, FontSize = 17, Padding = new Thickness(20, 14), Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0),
                 HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                Foreground = action.Danger ? new SolidColorBrush(Color.Parse("#DC2626")) : Brushes.Black,
+                Foreground = action.Danger ? new SolidColorBrush(Color.Parse("#E25163")) : Views.PageHeader.Resource("InkBrush"),
             };
             button.Click += (_, _) =>
             {
@@ -67,7 +67,7 @@ public static class Dialogs
             Background = new SolidColorBrush(Color.FromArgb(110, 0, 0, 0)),
             Child = new Border
             {
-                Background = Brushes.White,
+                Background = Views.PageHeader.Resource("SidebarBrush"),
                 CornerRadius = new CornerRadius(16, 16, 0, 0),
                 Padding = new Thickness(0, 12, 0, 16),
                 VerticalAlignment = VerticalAlignment.Bottom,
@@ -97,7 +97,7 @@ public static class Dialogs
             Background = new SolidColorBrush(Color.FromArgb(110, 0, 0, 0)),
             Child = new Border
             {
-                Background = Brushes.White,
+                Background = Views.PageHeader.Resource("SidebarBrush"),
                 CornerRadius = new CornerRadius(14),
                 Padding = new Thickness(20),
                 Margin = new Thickness(20),

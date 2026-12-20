@@ -185,6 +185,7 @@ public sealed partial class ChatService : IDisposable
     /// </summary>
     public void NotifyTyping(Contact contact)
     {
+        if (contact.IsFavorites) return;
         if (contact.IsEveryone || !contact.IsOnline) return;
         var id = contact.Key;
         var now = DateTime.UtcNow;
@@ -396,6 +397,12 @@ public sealed partial class ChatService : IDisposable
     {
         contact.Messages.Add(message);
         ResetTypingSent(contact);
+        if (contact.IsFavorites)
+        {
+            Save(contact, message);
+            EnqueueServerSend(message);
+            return;
+        }
         // С аккаунтом — сообщение уходит на сервер (сразу или когда появится связь).
         if (IsServerMode) EnqueueServerSend(message);
         if (contact.IsGroup)
@@ -497,6 +504,11 @@ public sealed partial class ChatService : IDisposable
         var fileName = Path.GetFileName(sourcePath);
         var storedPath = FileStore.NewPath(Guid.NewGuid(), fileName);
         await Task.Run(() => File.Copy(sourcePath, storedPath, overwrite: true));
+        if (_disposed)
+        {
+            FileStore.DeleteQuietly(storedPath);
+            return 0;
+        }
         var size = new FileInfo(storedPath).Length;
 
         foreach (var recipient in recipients)

@@ -7,6 +7,38 @@ namespace OfficeChat.Server.Tests;
 
 public class MessagingTests
 {
+    [Fact]
+    public async Task Favorites_syncs_files_and_text_only_to_devices_of_the_same_account()
+    {
+        await using var host = await TestHost.StartAsync();
+        await using var pc = await host.RegisterAsync("owner");
+        await using var phone = await host.LoginAsync("owner");
+        await using var colleague = await host.RegisterAsync("other");
+        await pc.ConnectAsync();
+        await phone.ConnectAsync();
+        await colleague.ConnectAsync();
+        var id = ServerProtocol.FavoritesId(phone.Id);
+        Assert.Equal(id, ServerProtocol.FavoritesId(pc.Id));
+        Assert.NotEqual(id, ServerProtocol.FavoritesId(colleague.Id));
+        var create = new GroupCreateData(id, "Избранное", [phone.Id]);
+        Assert.NotNull((await colleague.RequestAsync(Ops.GroupCreate, create)).Error);
+        await phone.OkAsync(Ops.GroupCreate, create);
+        await pc.OkAsync(Ops.GroupCreate, create);
+        Assert.NotNull((await pc.RequestAsync(Ops.GroupAdd, new GroupAddData(id, [colleague.Id]))).Error);
+        var note = new MessageDto { Id = Guid.NewGuid(), GroupId = id, Kind = MessageKinds.Text, Text = "Заметка" };
+        await pc.OkAsync(Ops.Send, note);
+        await phone.EventAsync(EventKinds.Message, d => HasMessage(d, note.Id));
+        byte[] bytes = [1, 2, 3, 4];
+        using var upload = await phone.Http.PostAsync("/api/files?name=test.pdf", new ByteArrayContent(bytes));
+        var file = (await upload.Content.ReadFromJsonAsync<FileUploadResponse>(ServerProtocol.Json))!;
+        var attachment = new MessageDto { Id = Guid.NewGuid(), GroupId = id, Kind = MessageKinds.File, FileId = file.Id };
+        await phone.OkAsync(Ops.Send, attachment);
+        await pc.EventAsync(EventKinds.Message, d => HasMessage(d, attachment.Id));
+        Assert.Equal(bytes, await pc.Http.GetByteArrayAsync($"/api/files/{file.Id}"));
+        Assert.Equal(HttpStatusCode.NotFound, (await colleague.Http.GetAsync($"/api/files/{file.Id}")).StatusCode);
+        Assert.Empty(colleague.Events(EventKinds.Message));
+    }
+
     private static Guid IdOf(JsonElement data, string property = "id") => data.GetProperty(property).GetGuid();
 
     private static bool HasMessage(JsonElement data, Guid id) => IdOf(data) == id;
