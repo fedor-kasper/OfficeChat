@@ -711,13 +711,12 @@ public sealed partial class ChatService : IDisposable
             return;
         }
 
-        var changed = false;
+        var unread = contact.Messages.Where(m => !m.IsOutgoing && !m.IsRead).ToList();
+        _store.MarkIncomingRead(contact.Key, unread, group: false);
         var read = new List<Guid>();
-        foreach (var message in contact.Messages.Where(m => !m.IsOutgoing && !m.IsRead))
+        foreach (var message in unread)
         {
             message.IsRead = true;
-            Save(contact, message);
-            changed = true;
             if (!message.IsSystem) read.Add(message.Id);
         }
         if (IsServerMode && read.Count > 0 && IsServerPeer(contact.Peer!.Id))
@@ -728,7 +727,7 @@ public sealed partial class ChatService : IDisposable
             UnreadChanged?.Invoke();
         }
 
-        if (changed)
+        if (unread.Count > 0)
             _ = FlushAsync(contact);
     }
 

@@ -37,7 +37,7 @@ public static class LinkText
             var hyperlink = new Hyperlink(new Run(segment.Text))
             {
                 ToolTip = link,
-                Foreground = LinkBrush,
+                Foreground = block.TryFindResource("Accent") as System.Windows.Media.Brush ?? LinkBrush,
                 Cursor = System.Windows.Input.Cursors.Hand,
             };
             hyperlink.Click += (_, _) => LinkOpener.Open(link, Window.GetWindow(block));

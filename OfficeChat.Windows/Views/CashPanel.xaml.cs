@@ -10,12 +10,12 @@ namespace OfficeChat.Views;
 /// <summary>Касса: поставщик, новая запись (поставка, возврат, погашение) и история с балансом.</summary>
 public partial class CashPanel : UserControl
 {
-    private static readonly Brush Green = new SolidColorBrush(Color.FromRgb(0x15, 0x80, 0x3D));
-    private static readonly Brush Red = new SolidColorBrush(Color.FromRgb(0xB9, 0x1C, 0x1C));
-    private static readonly Brush Amber = new SolidColorBrush(Color.FromRgb(0xB4, 0x53, 0x09));
-    private static readonly Brush Dark = new SolidColorBrush(Color.FromRgb(0x11, 0x18, 0x27));
-    private static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(0x6B, 0x72, 0x80));
-    private static readonly Brush Selected = new SolidColorBrush(Color.FromRgb(0xDB, 0xEA, 0xFE));
+    private Brush Green => TryFindResource("Good") as Brush ?? Brushes.Transparent;
+    private Brush Red => TryFindResource("Bad") as Brush ?? Brushes.Transparent;
+    private Brush Amber => TryFindResource("Warn") as Brush ?? Brushes.Transparent;
+    private Brush Dark => TryFindResource("Ink") as Brush ?? Brushes.Transparent;
+    private Brush Muted => TryFindResource("Soft") as Brush ?? Brushes.Transparent;
+    private Brush Selected => TryFindResource("Tint") as Brush ?? Brushes.Transparent;
 
     private readonly System.Collections.ObjectModel.ObservableCollection<ExternalOrder> _pending = [];
     private CashService? _cash;
@@ -57,6 +57,7 @@ public partial class CashPanel : UserControl
             PanelScroll.ScrollToTop();
         }
         _supplier = supplier;
+        SelectTab(_kind);
         ManualToggle.IsChecked = _cash?.ManualEntry(supplier) == true;
         ManualForm.Visibility = ManualToggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         Refresh();
@@ -169,7 +170,7 @@ public partial class CashPanel : UserControl
             _ => "Поставщик вернул деньги с баланса или учёл их в накладной — сумма спишется с баланса.",
         };
         UpdatePreview();
-        FocusAmount();
+        if (ManualForm.IsVisible) FocusAmount();
     }
 
     private void RoundUp_Click(object sender, RoutedEventArgs e)

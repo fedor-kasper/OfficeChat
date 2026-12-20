@@ -495,6 +495,28 @@ public sealed class HistoryStore : IDisposable
         return cmd.ExecuteScalar() != null;
     }
 
+    // При открытии чата не переписываем текст и вложения для каждой отметки о прочтении.
+    public void MarkIncomingRead(Guid peerId, List<ChatMessage> unread, bool group)
+    {
+        if (unread.Count == 0) return;
+        using var tx = _db.BeginTransaction();
+        using var cmd = Command("""
+            UPDATE messages SET is_read=1,
+                read_receipt_sent=CASE WHEN $group THEN 1 ELSE read_receipt_sent END
+            WHERE id=$id AND peer_id=$peer AND outgoing=0
+            """);
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$peer", peerId.ToString());
+        cmd.Parameters.AddWithValue("$group", group);
+        var id = cmd.Parameters.Add("$id", SqliteType.Text);
+        foreach (var message in unread)
+        {
+            id.Value = message.Id.ToString();
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
     public void SaveMessage(Guid peerId, ChatMessage message)
     {
         using var cmd = Command("""

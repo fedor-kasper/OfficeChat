@@ -228,12 +228,12 @@ public sealed partial class ChatService
     private void MarkGroupRead(Contact contact)
     {
         var unread = contact.Messages.Where(m => !m.IsOutgoing && !m.IsRead).ToList();
+        _store.MarkIncomingRead(contact.Key, unread, group: true);
         foreach (var message in unread)
         {
             message.IsRead = true;
             // Отметку сразу кладём в очередь — флаг «отправлена» нужен только личным перепискам.
             message.ReadReceiptSent = true;
-            Save(contact, message);
         }
         if (contact.UnreadCount != 0)
         {

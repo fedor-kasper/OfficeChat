@@ -3,12 +3,117 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:OfficeChat.Views"
         Title="OfficeChat"
-        Width="960" Height="600" MinWidth="780" MinHeight="460"
+        Width="1160" Height="740" MinWidth="880" MinHeight="510" Background="{DynamicResource Canvas}" Foreground="{DynamicResource Ink}" FontSize="13"
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
         <local:NotNullToVisibilityConverter x:Key="NotNullToVisibility" />
-        <local:ImageThumbnailConverter x:Key="Thumbnail" DecodeWidth="640" />
+        <local:ContactInitials x:Key="Initials"/>
+        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="{DynamicResource Raised}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+            <Setter Property="MinHeight" Value="28"/>
+        </Style>
+        <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource Soft}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Margin" Value="6,3"/>
+            <Setter Property="Padding" Value="0,10"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="Background" Value="{DynamicResource Raised}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource Accent}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <DockPanel Background="Transparent">
+                            <Border x:Name="Switch" Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Soft}"
+                                    BorderThickness="1" CornerRadius="11" Width="36" Height="21" Margin="0,0,10,0">
+                                <Ellipse x:Name="Knob" Fill="{DynamicResource Soft}" Width="13" Height="13"
+                                         Margin="3,0" HorizontalAlignment="Left"/>
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Switch" Property="Background" Value="{DynamicResource Accent}"/>
+                                <Setter TargetName="Switch" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                                <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource OnAccent}"/>
+                                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Switch" Property="BorderBrush" Value="{DynamicResource Ink}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="Expander">
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+        </Style>
+        <Style TargetType="ScrollBar">
+            <Style.Triggers>
+                <Trigger Property="Orientation" Value="Vertical">
+                    <Setter Property="Width" Value="10"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ScrollBar">
+                                <Track Name="PART_Track" IsDirectionReversed="True">
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0"/>
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb>
+                                            <Thumb.Template>
+                                                <ControlTemplate TargetType="Thumb">
+                                                    <Border Margin="2,2" Background="{DynamicResource Soft}" CornerRadius="3" Opacity="0.5"/>
+                                                </ControlTemplate>
+                                            </Thumb.Template>
+                                        </Thumb>
+                                    </Track.Thumb>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0"/>
+                                    </Track.IncreaseRepeatButton>
+                                </Track>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="Margin" Value="{DynamicResource RowMargin}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Item" CornerRadius="9" Padding="5,4" Background="Transparent">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Item" Property="Background" Value="{DynamicResource Raised}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Item" Property="Background" Value="{DynamicResource Tint}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
         <!-- Меню сообщения (правый клик по пузырьку или по его тексту); у каждого пузырька — своя копия -->
         <ContextMenu x:Key="MessageMenu" x:Shared="False">
@@ -27,29 +132,29 @@
 
         <!-- Пузырёк сообщения: входящие слева серые, исходящие справа синие, ждущие в очереди — жёлтые -->
         <DataTemplate x:Key="MessageTemplate">
-            <Border x:Name="Bubble" MaxWidth="460" Margin="0,3" Padding="10,6,10,5" CornerRadius="10"
-                    HorizontalAlignment="Left" Background="#EEF0F3" ContextMenu="{StaticResource MessageMenu}">
+            <Border x:Name="Bubble" MaxWidth="500" Margin="0,4" Padding="14,9,14,7" CornerRadius="14"
+                    HorizontalAlignment="Left" Background="{DynamicResource Card}" ContextMenu="{StaticResource MessageMenu}">
                 <StackPanel>
                     <TextBlock Text="сообщение всем" FontSize="10" Margin="0,0,0,2"
-                               Foreground="{StaticResource MutedTextBrush}"
+                               Foreground="{DynamicResource Soft}"
                                Visibility="{Binding IsBroadcast, Converter={StaticResource BoolToVisibility}}" />
                     <TextBlock Text="🔕 тихое" FontSize="10" Margin="0,0,0,2"
-                               Foreground="{StaticResource MutedTextBrush}"
+                               Foreground="{DynamicResource Soft}"
                                Visibility="{Binding IsQuiet, Converter={StaticResource BoolToVisibility}}" />
                     <!-- В группе — кто написал -->
                     <TextBlock Text="{Binding SenderName}" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,2"
-                               Foreground="{StaticResource AccentBrush}"
+                               Foreground="{DynamicResource Accent}"
                                Visibility="{Binding ShowSender, Converter={StaticResource BoolToVisibility}}" />
                     <!-- Цитата: на какое сообщение это ответ; клик — показать оригинал -->
                     <Border Visibility="{Binding HasReply, Converter={StaticResource BoolToVisibility}}"
-                            BorderBrush="{StaticResource AccentBrush}" BorderThickness="3,0,0,0" Background="#0D000000"
+                            BorderBrush="{DynamicResource Accent}" BorderThickness="3,0,0,0" Background="#0D000000"
                             CornerRadius="4" Padding="8,3" Margin="0,0,0,4" Cursor="Hand" ToolTip="Показать сообщение"
                             MouseLeftButtonUp="Quote_Click">
                         <StackPanel>
                             <TextBlock Text="{Binding ReplyAuthor}" FontSize="12" FontWeight="SemiBold"
-                                       Foreground="{StaticResource AccentBrush}" />
+                                       Foreground="{DynamicResource Accent}" />
                             <TextBlock Text="{Binding ReplyText}" FontSize="12" TextTrimming="CharacterEllipsis"
-                                       Foreground="#374151" />
+                                       Foreground="{DynamicResource Ink}" />
                         </StackPanel>
                     </Border>
                     <!-- Изображение: превью в ленте, клик — просмотр, правый клик — сохранить/копировать -->
@@ -58,7 +163,7 @@
                             HorizontalAlignment="Left" ToolTip="{Binding FileName}"
                             MouseLeftButtonUp="Image_Click">
                         <Grid>
-                            <Image x:Name="Picture" Source="{Binding ImagePath, Converter={StaticResource Thumbnail}}"
+                            <Image x:Name="Picture" local:ChatPreview.Path="{Binding ImagePath}"
                                    MaxWidth="320" MaxHeight="320" Stretch="Uniform" StretchDirection="DownOnly"
                                    RenderOptions.BitmapScalingMode="HighQuality" />
                         </Grid>
@@ -89,7 +194,7 @@
                                 <TextBlock Text="{Binding FileName}" FontSize="14" FontWeight="SemiBold" MaxWidth="320"
                                            TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}" />
                                 <TextBlock Text="{Binding FileSizeText}" FontSize="11"
-                                           Foreground="{StaticResource MutedTextBrush}" />
+                                           Foreground="{DynamicResource Soft}" />
                                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                                     <Button Content="Открыть" Padding="10,2" FontSize="12" Click="FileOpen_Click" />
                                     <Button Content="Сохранить как…" Padding="10,2" FontSize="12" Margin="6,0,0,0"
@@ -102,16 +207,16 @@
                     </Border>
                     <!-- Текст без ссылок — выделяется мышью; со ссылками — ссылки кликабельны, копирование через меню -->
                     <TextBox Text="{Binding Text, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap"
-                             FontSize="14" BorderThickness="0" Background="Transparent" Padding="0"
+                             FontSize="{DynamicResource BodySize}" BorderThickness="0" Background="Transparent" Padding="0"
                              ContextMenu="{StaticResource MessageMenu}"
                              Visibility="{Binding HasPlainText, Converter={StaticResource BoolToVisibility}}" />
-                    <TextBlock local:LinkText.Source="{Binding Text}" TextWrapping="Wrap" FontSize="14"
+                    <TextBlock local:LinkText.Source="{Binding Text}" TextWrapping="Wrap" FontSize="{DynamicResource BodySize}"
                                Visibility="{Binding HasLinks, Converter={StaticResource BoolToVisibility}}" />
                     <DockPanel Margin="0,3,0,0">
                         <TextBlock DockPanel.Dock="Right" Text="{Binding TimeLabel}" FontSize="10" Margin="10,0,0,0"
-                                   Foreground="{StaticResource MutedTextBrush}" />
+                                   Foreground="{DynamicResource Soft}" />
                         <TextBlock Text="{Binding StatusText}" FontSize="10" TextWrapping="Wrap"
-                                   Foreground="{StaticResource MutedTextBrush}" />
+                                   Foreground="{DynamicResource Soft}" />
                     </DockPanel>
                     <Button Content="Отменить отправку" HorizontalAlignment="Left" Margin="0,4,0,0"
                             Padding="8,1" FontSize="11" Click="CancelMessage_Click"
@@ -121,21 +226,21 @@
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsOutgoing}" Value="True">
                     <Setter TargetName="Bubble" Property="HorizontalAlignment" Value="Right" />
-                    <Setter TargetName="Bubble" Property="Background" Value="#DCE8FF" />
+                    <Setter TargetName="Bubble" Property="Background" Value="{DynamicResource Tint}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding CanCancel}" Value="True">
-                    <Setter TargetName="Bubble" Property="Background" Value="#FFF1D6" />
+                    <Setter TargetName="Bubble" Property="Background" Value="{DynamicResource Warm}" />
                 </DataTrigger>
                 <!-- Событие группы («создал группу», «вышел»): по центру, неброско -->
                 <DataTrigger Binding="{Binding IsService}" Value="True">
                     <Setter TargetName="Bubble" Property="HorizontalAlignment" Value="Center" />
-                    <Setter TargetName="Bubble" Property="Background" Value="#F3F4F6" />
+                    <Setter TargetName="Bubble" Property="Background" Value="{DynamicResource Card}" />
                 </DataTrigger>
                 <!-- Итог мини-игры: по центру, отдельным цветом -->
                 <DataTrigger Binding="{Binding IsGame}" Value="True">
                     <Setter TargetName="Bubble" Property="HorizontalAlignment" Value="Center" />
-                    <Setter TargetName="Bubble" Property="Background" Value="#F3E8FF" />
-                    <Setter TargetName="Bubble" Property="BorderBrush" Value="#D8B4FE" />
+                    <Setter TargetName="Bubble" Property="Background" Value="{DynamicResource Tint}" />
+                    <Setter TargetName="Bubble" Property="BorderBrush" Value="{DynamicResource Line}" />
                     <Setter TargetName="Bubble" Property="BorderThickness" Value="1" />
                 </DataTrigger>
                 <!-- Стикер: картинка без пузырька, небольшая -->
@@ -151,33 +256,81 @@
         </DataTemplate>
     </Window.Resources>
 
-    <Grid>
+    <Grid Background="{DynamicResource Canvas}">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="260" />
+            <ColumnDefinition Width="76" />
+            <ColumnDefinition Width="253" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- Режим «Касса»: поставщики и их баланс — левее списка переписок -->
-        <Border x:Name="CashSidebar" Grid.Column="0" Width="250" Visibility="Collapsed" Background="#EEF2F7"
-                BorderBrush="#E2E5EA" BorderThickness="0,0,1,0">
+        <Border Background="{DynamicResource Rail}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
             <DockPanel>
-                <Border DockPanel.Dock="Top" Padding="14,12" BorderBrush="#E2E5EA" BorderThickness="0,0,0,1">
+                <Border DockPanel.Dock="Top" Width="40" Height="40" Background="{DynamicResource Accent}" CornerRadius="13" Margin="0,17,0,20">
+                    <TextBlock Text="&#xE8BD;" Foreground="{DynamicResource OnAccent}" FontSize="23" FontFamily="Segoe MDL2 Assets" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <Button DockPanel.Dock="Bottom" Style="{StaticResource Nav}" Click="Menu_Click" x:Name="MenuButton" ToolTip="Настройки OfficeChat">
+                    <StackPanel><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE713;" FontSize="20" HorizontalAlignment="Center"/><TextBlock Text="Настройки" Margin="0,6,0,0" FontSize="11"/></StackPanel>
+                </Button>
+                <Button DockPanel.Dock="Bottom" Style="{StaticResource Nav}" Click="Appearance_Click" ToolTip="Оформление">
+                    <StackPanel><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE790;" FontSize="20" HorizontalAlignment="Center"/><TextBlock Text="Вид" Margin="0,6,0,0" HorizontalAlignment="Center" FontSize="11"/></StackPanel>
+                </Button>
+                <StackPanel>
+                    <Button x:Name="ChatNav" Style="{StaticResource Nav}" Click="People_Click" ToolTip="Чаты">
+                        <Grid Width="60">
+                            <StackPanel>
+                                <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8F2;" HorizontalAlignment="Center" FontSize="21"/>
+                                <TextBlock Text="Чаты" HorizontalAlignment="Center" FontSize="11" Margin="0,7,0,0"/>
+                            </StackPanel>
+                            <Border x:Name="ChatBadge" Background="#D34261" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-7,1,0" Padding="5,1" CornerRadius="9" Visibility="Collapsed">
+                                <TextBlock x:Name="ChatBadgeText" FontSize="11" Foreground="White"/>
+                            </Border>
+                        </Grid>
+                    </Button>
+                    <Button x:Name="CashNav" Style="{StaticResource Nav}" Click="Suppliers_Click" ToolTip="Касса">
+                        <Grid Width="60">
+                            <StackPanel>
+                                <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8C7;" HorizontalAlignment="Center" FontSize="21"/>
+                                <TextBlock Text="Касса" HorizontalAlignment="Center" FontSize="11" Margin="0,7,0,0"/>
+                            </StackPanel>
+                            <Border x:Name="CashBadge" Background="#D34261" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-7,1,0" Padding="5,1" CornerRadius="9" Visibility="Collapsed">
+                                <TextBlock x:Name="CashBadgeText" FontSize="11" Foreground="White"/>
+                            </Border>
+                        </Grid>
+                    </Button>
+                    <Button x:Name="RemindersButton" Style="{StaticResource Nav}" Click="Reminders_Click" ToolTip="Напоминания">
+                        <Grid Width="60">
+                            <StackPanel>
+                                <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xEA8F;" HorizontalAlignment="Center" FontSize="21"/>
+                                <TextBlock Text="Задачи" HorizontalAlignment="Center" FontSize="11" Margin="0,7,0,0"/>
+                            </StackPanel>
+                            <Border x:Name="RemindersBadge" Background="#D34261" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-7,1,0" Padding="5,1" CornerRadius="9" Visibility="Collapsed">
+                                <TextBlock x:Name="RemindersBadgeText" FontSize="11" Foreground="White"/>
+                            </Border>
+                        </Grid>
+                    </Button>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <!-- Режим «Касса»: поставщики и их баланс — левее списка переписок -->
+        <Border x:Name="CashSidebar" Grid.Column="1" Visibility="Collapsed" Background="{DynamicResource Panel}"
+                BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+            <DockPanel>
+                <Border DockPanel.Dock="Top" Padding="16,20" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
                     <StackPanel>
-                        <TextBlock Text="💰 Касса" FontSize="15" FontWeight="SemiBold" />
-                        <TextBlock x:Name="CashTotalText" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap" />
+                        <TextBlock Text="БАЛАНС У ПОСТАВЩИКОВ" FontSize="11" Foreground="{DynamicResource Soft}" FontWeight="SemiBold" />
+                        <TextBlock x:Name="CashTotalText" FontSize="23" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" Margin="0,2,0,0" TextWrapping="Wrap" />
                         <TextBlock x:Name="CashSyncText" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap"
-                                   Foreground="{StaticResource MutedTextBrush}" />
+                                   Foreground="{DynamicResource Soft}" />
                     </StackPanel>
                 </Border>
                 <DockPanel DockPanel.Dock="Top" Margin="14,8,10,4">
-                    <Button DockPanel.Dock="Right" Content="＋ Поставщик" Padding="8,1" FontSize="12" Click="AddSupplier_Click" />
-                    <TextBlock Text="ПОСТАВЩИКИ" FontSize="11" VerticalAlignment="Center" Foreground="{StaticResource MutedTextBrush}" />
+                    <Button DockPanel.Dock="Right" Content="＋" ToolTip="Добавить поставщика" Padding="8,1" FontSize="12" Click="AddSupplier_Click" />
+                    <TextBlock Text="ПОСТАВЩИКИ" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Soft}" />
                 </DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="10,2,10,4">
-                    <TextBlock DockPanel.Dock="Left" Text="🔍" FontSize="12" VerticalAlignment="Center" Margin="2,0,6,0"
-                               Foreground="{StaticResource MutedTextBrush}" />
-                    <TextBox x:Name="SupplierFilter" FontSize="12" Padding="3,2" ToolTip="Поиск поставщика"
+                    <TextBlock DockPanel.Dock="Left" Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" Margin="2,0,6,0"
+                               Foreground="{DynamicResource Soft}" />
+                    <TextBox x:Name="SupplierFilter" FontSize="13" Padding="6,5" ToolTip="Поиск поставщика"
                              TextChanged="SupplierFilter_TextChanged" />
                 </DockPanel>
                 <ListBox x:Name="SuppliersList" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch"
@@ -186,19 +339,19 @@
                         <DataTemplate>
                             <DockPanel Margin="6,6">
                                 <TextBlock x:Name="Balance" DockPanel.Dock="Right" Text="{Binding BalanceText}" FontSize="13"
-                                           FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="#374151" />
+                                           FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Ink}" />
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="{Binding Name}" FontSize="14" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding PendingText}" FontSize="11" FontWeight="SemiBold" Foreground="#DC2626"
+                                    <TextBlock Text="{Binding PendingText}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Bad}"
                                                Visibility="{Binding HasPending, Converter={StaticResource BoolToVisibility}}" />
                                 </StackPanel>
                             </DockPanel>
                             <DataTemplate.Triggers>
                                 <DataTrigger Binding="{Binding IsPositive}" Value="True">
-                                    <Setter TargetName="Balance" Property="Foreground" Value="#15803D" />
+                                    <Setter TargetName="Balance" Property="Foreground" Value="{DynamicResource Good}" />
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding IsNegative}" Value="True">
-                                    <Setter TargetName="Balance" Property="Foreground" Value="#B91C1C" />
+                                    <Setter TargetName="Balance" Property="Foreground" Value="{DynamicResource Bad}" />
                                 </DataTrigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>
@@ -208,13 +361,12 @@
         </Border>
 
         <!-- Левая панель: я + список компьютеров -->
-        <DockPanel Grid.Column="1" Background="{StaticResource SidebarBrush}">
-            <Border DockPanel.Dock="Top" Padding="14,12" BorderBrush="#E2E5EA" BorderThickness="0,0,0,1">
+        <DockPanel x:Name="PeopleSidebar" Grid.Column="1" Background="{DynamicResource Panel}">
+            <Border DockPanel.Dock="Top" Padding="14,12" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
                 <DockPanel>
-                    <Button x:Name="MenuButton" DockPanel.Dock="Right" Content="Настройки ▾" Padding="8,2"
-                            VerticalAlignment="Center" Click="Menu_Click" />
+
                     <StackPanel>
-                        <TextBlock Text="Вы" FontSize="11" Foreground="{StaticResource MutedTextBrush}" />
+                        <TextBlock Text="ПРОФИЛЬ" FontSize="11" Foreground="{DynamicResource Soft}" />
                         <TextBlock x:Name="MyNameText" FontSize="15" FontWeight="SemiBold"
                                    TextTrimming="CharacterEllipsis" />
                         <!-- Связь с сервером (только с аккаунтом) -->
@@ -237,24 +389,13 @@
                 </StackPanel>
             </Border>
 
-            <!-- Доска напоминаний; красный счётчик — просроченные и сработавшие -->
-            <Button x:Name="RemindersButton" DockPanel.Dock="Top" Margin="10,10,10,0" Padding="10,6"
-                    HorizontalContentAlignment="Stretch" Click="Reminders_Click">
-                <DockPanel>
-                    <Border x:Name="RemindersBadge" DockPanel.Dock="Right" MinWidth="20" Height="20" CornerRadius="10"
-                            Padding="6,0" Background="#EF4444" Visibility="Collapsed">
-                        <TextBlock x:Name="RemindersBadgeText" Foreground="White" FontSize="11" FontWeight="SemiBold"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <TextBlock Text="⏰ Напоминания" FontSize="14" VerticalAlignment="Center" />
-                </DockPanel>
-            </Button>
+
 
             <DockPanel DockPanel.Dock="Top" Margin="14,8,10,4">
                 <Button DockPanel.Dock="Right" Content="＋ Группа" Padding="8,1" FontSize="12"
                         ToolTip="Создать групповой чат" Click="CreateGroup_Click" />
                 <TextBlock x:Name="OnlineCountText" FontSize="11" VerticalAlignment="Center"
-                           Foreground="{StaticResource MutedTextBrush}" />
+                           Foreground="{DynamicResource Soft}" />
             </DockPanel>
 
             <ListBox x:Name="ContactsList" BorderThickness="0" Background="Transparent"
@@ -269,19 +410,24 @@
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <DockPanel Margin="6,6">
-                            <Ellipse x:Name="Dot" DockPanel.Dock="Left" Width="9" Height="9" Margin="0,0,10,0"
-                                     VerticalAlignment="Center" Fill="{StaticResource OnlineBrush}" />
+                            <Grid DockPanel.Dock="Left" Width="36" Height="36" Margin="0,0,10,0">
+                                <Ellipse Fill="{DynamicResource Raised}"/>
+                                <TextBlock Text="{Binding Title, Converter={StaticResource Initials}}" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Ellipse x:Name="Dot" Width="11" Height="11" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                         Stroke="{DynamicResource Panel}" StrokeThickness="2" Fill="{StaticResource OnlineBrush}"/>
+                            </Grid>
                             <Border x:Name="UnreadBadge" DockPanel.Dock="Right" MinWidth="20" Height="20" CornerRadius="10"
-                                    Padding="6,0" VerticalAlignment="Center" Background="{StaticResource AccentBrush}"
+                                    Padding="6,0" VerticalAlignment="Center" Background="{DynamicResource Accent}"
                                     Visibility="{Binding HasUnread, Converter={StaticResource BoolToVisibility}}">
-                                <TextBlock Text="{Binding UnreadCount}" Foreground="White" FontSize="11"
+                                <TextBlock Text="{Binding UnreadCount}" Foreground="{DynamicResource OnAccent}" FontSize="11"
                                            FontWeight="SemiBold" HorizontalAlignment="Center"
                                            VerticalAlignment="Center" />
                             </Border>
                             <StackPanel>
                                 <DockPanel>
                                     <TextBlock DockPanel.Dock="Right" Text="🔕" FontSize="11" Margin="4,0,0,0"
-                                               VerticalAlignment="Center" Foreground="{StaticResource MutedTextBrush}"
+                                               VerticalAlignment="Center" Foreground="{DynamicResource Soft}"
                                                ToolTip="Уведомления выключены"
                                                Visibility="{Binding IsMuted, Converter={StaticResource BoolToVisibility}}" />
                                     <TextBlock DockPanel.Dock="Right" Text="📌" FontSize="11" Margin="4,0,0,0"
@@ -291,7 +437,7 @@
                                                TextTrimming="CharacterEllipsis" />
                                 </DockPanel>
                                 <TextBlock x:Name="SubtitleText" Text="{Binding Subtitle}" FontSize="11"
-                                           Foreground="{StaticResource MutedTextBrush}"
+                                           Foreground="{DynamicResource Soft}"
                                            TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                         </DockPanel>
@@ -299,17 +445,17 @@
                             <DataTrigger Binding="{Binding IsOnline}" Value="False">
                                 <Setter TargetName="Dot" Property="Fill" Value="#C4C8CF" />
                                 <Setter TargetName="TitleText" Property="Foreground"
-                                        Value="{StaticResource MutedTextBrush}" />
+                                        Value="{DynamicResource Soft}" />
                             </DataTrigger>
                             <DataTrigger Binding="{Binding IsPerson}" Value="False">
-                                <Setter TargetName="Dot" Property="Fill" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource Accent}" />
                             </DataTrigger>
                             <!-- Без уведомлений: счётчик серый, не отвлекает -->
                             <DataTrigger Binding="{Binding IsMuted}" Value="True">
                                 <Setter TargetName="UnreadBadge" Property="Background" Value="#9CA3AF" />
                             </DataTrigger>
                             <DataTrigger Binding="{Binding IsTyping}" Value="True">
-                                <Setter TargetName="SubtitleText" Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="SubtitleText" Property="Foreground" Value="{DynamicResource Accent}" />
                             </DataTrigger>
                         </DataTemplate.Triggers>
                     </DataTemplate>
@@ -328,7 +474,7 @@
         <DockPanel x:Name="ChatPanel" Grid.Column="2" Visibility="Collapsed" AllowDrop="True"
                    PreviewDragEnter="ChatPanel_PreviewDragOver" PreviewDragOver="ChatPanel_PreviewDragOver"
                    PreviewDragLeave="ChatPanel_PreviewDragLeave" PreviewDrop="ChatPanel_PreviewDrop">
-            <Border DockPanel.Dock="Top" Padding="16,10" BorderBrush="#E2E5EA" BorderThickness="0,0,0,1">
+            <Border DockPanel.Dock="Top" Padding="16,10" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                                 Visibility="{Binding IsConversation, Converter={StaticResource BoolToVisibility}}">
@@ -340,40 +486,40 @@
                                 Visibility="{Binding IsGroup, Converter={StaticResource BoolToVisibility}}" />
                         <Button x:Name="MuteButton" Padding="6,2" Margin="0,0,6,0" FontFamily="Segoe UI Emoji"
                                 Click="ToggleMute_Click" />
-                        <Button Content="Очистить переписку" Padding="8,2" Click="ClearConversation_Click" />
-                        <Button Content="Удалить из списка" Padding="8,2" Margin="6,0,0,0"
+                        <Button Content="&#xE74D;" FontFamily="Segoe MDL2 Assets" ToolTip="Очистить переписку" Padding="8,2" Click="ClearConversation_Click" />
+                        <Button Content="&#xE8F8;" FontFamily="Segoe MDL2 Assets" ToolTip="Удалить из списка" Padding="8,2" Margin="6,0,0,0"
                                 Click="RemoveContact_Click"
                                 Visibility="{Binding CanRemove, Converter={StaticResource BoolToVisibility}}" />
                         <Button Content="Выйти из группы" Padding="8,2" Margin="6,0,0,0" Click="LeaveGroup_Click"
                                 Visibility="{Binding IsGroup, Converter={StaticResource BoolToVisibility}}" />
                     </StackPanel>
                     <StackPanel>
-                        <TextBlock x:Name="ChatTitleText" FontSize="16" FontWeight="SemiBold"
+                        <TextBlock x:Name="ChatTitleText" FontSize="19" FontWeight="SemiBold"
                                    TextTrimming="CharacterEllipsis" />
                         <TextBlock x:Name="ChatStatusText" FontSize="11" TextWrapping="Wrap"
-                                   Foreground="{StaticResource MutedTextBrush}" />
+                                   Foreground="{DynamicResource Soft}" />
                     </StackPanel>
                 </DockPanel>
             </Border>
 
-            <Border DockPanel.Dock="Bottom" Padding="12,8,12,12" BorderBrush="#E2E5EA" BorderThickness="0,1,0,0">
+            <Border DockPanel.Dock="Bottom" Padding="12,8,12,12" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
                 <DockPanel>
                     <TextBlock x:Name="NoticeText" DockPanel.Dock="Top" Margin="2,0,0,6" FontSize="11"
-                               TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}"
+                               TextWrapping="Wrap" Foreground="{DynamicResource Soft}"
                                Visibility="Collapsed" />
 
                     <!-- Ответ на сообщение или его редактирование: что именно, и как отменить -->
                     <Border x:Name="ComposeBar" DockPanel.Dock="Top" Margin="0,0,0,8" Padding="10,5"
-                            Visibility="Collapsed" Background="#F1F5FB" BorderBrush="{StaticResource AccentBrush}"
+                            Visibility="Collapsed" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Accent}"
                             BorderThickness="3,0,0,0" CornerRadius="4">
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Content="✕" Padding="7,1" FontSize="12"
                                     VerticalAlignment="Center" ToolTip="Отменить (Esc)" Click="CancelCompose_Click" />
                             <StackPanel>
                                 <TextBlock x:Name="ComposeTitle" FontSize="12" FontWeight="SemiBold"
-                                           Foreground="{StaticResource AccentBrush}" />
+                                           Foreground="{DynamicResource Accent}" />
                                 <TextBlock x:Name="ComposeText" FontSize="12" TextTrimming="CharacterEllipsis"
-                                           Foreground="#374151" />
+                                           Foreground="{DynamicResource Ink}" />
                             </StackPanel>
                         </DockPanel>
                     </Border>
@@ -391,7 +537,7 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Grid Width="84" Height="84" Margin="0,0,8,0" ToolTip="{Binding FileName}">
-                                        <Border CornerRadius="8" Background="#F3F5F8" BorderBrush="#E2E5EA"
+                                        <Border CornerRadius="8" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}"
                                                 BorderThickness="1">
                                             <Grid>
                                                 <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" Margin="2"
@@ -425,11 +571,12 @@
                             FontFamily="Segoe UI Emoji" ToolTip="Стикеры" Click="Stickers_Click" />
                     <Popup x:Name="StickerPopup" PlacementTarget="{Binding ElementName=StickersButton}" Placement="Top"
                            StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" />
-                    <Button DockPanel.Dock="Right" Content="Отправить" Margin="6,0,0,0" Padding="16,0"
+                    <Button DockPanel.Dock="Right" Content="Отправить" Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}" Margin="6,0,0,0" Padding="16,0"
                             VerticalAlignment="Stretch" FontWeight="SemiBold" Style="{StaticResource FlatButton}"
                             Click="Send_Click" />
                     <!-- Тихое сообщение: у получателя всплывёт маленькой полоской, без красной рамки -->
                     <ToggleButton x:Name="QuietToggle" DockPanel.Dock="Right" Content="🔕" Width="38" Margin="6,0,0,0"
+                                  Background="{DynamicResource Raised}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource Line}"
                                   FontSize="15" FontFamily="Segoe UI Emoji" VerticalAlignment="Stretch"
                                   ToolTip="Тихое сообщение: у получателя появится маленькое уведомление, а не окно с красной рамкой. Также Ctrl+Enter" />
                     <TextBox x:Name="InputBox" FontSize="14" Padding="6,5" MinHeight="34" MaxHeight="120"
@@ -447,23 +594,45 @@
                     <StackPanel>
                         <Button x:Name="LoadOlderButton" Content="Показать более ранние сообщения" HorizontalAlignment="Center"
                                 Margin="0,4,0,8" Padding="10,2" Click="LoadOlder_Click" Visibility="Collapsed" />
-                        <ItemsControl x:Name="MessagesList" ItemTemplate="{StaticResource MessageTemplate}" />
+                        <Grid x:Name="TimelineHost"/>
                     </StackPanel>
                 </ScrollViewer>
                 <TextBlock x:Name="MessagesHintText" HorizontalAlignment="Center" VerticalAlignment="Center"
                            MaxWidth="340" TextAlignment="Center" TextWrapping="Wrap"
-                           Foreground="{StaticResource MutedTextBrush}" />
+                           Foreground="{DynamicResource Soft}" />
 
                 <!-- Подсказка при перетаскивании файлов в окно -->
-                <Border x:Name="DropOverlay" Margin="12" CornerRadius="12" Background="#E6EFF6FF"
-                        BorderBrush="#2563EB" BorderThickness="2" IsHitTestVisible="False" Visibility="Collapsed">
+                <Border x:Name="DropOverlay" Margin="12" CornerRadius="12" Background="{DynamicResource Tint}"
+                        BorderBrush="{DynamicResource Accent}" BorderThickness="2" IsHitTestVisible="False" Visibility="Collapsed">
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                         <TextBlock Text="📎" FontSize="40" HorizontalAlignment="Center" />
                         <TextBlock Text="Отпустите, чтобы прикрепить файлы" FontSize="16" FontWeight="SemiBold"
-                                   Foreground="#1E3A8A" Margin="0,6,0,0" />
+                                   Foreground="{DynamicResource Ink}" Margin="0,6,0,0" />
                     </StackPanel>
                 </Border>
             </Grid>
         </DockPanel>
+        <Grid x:Name="LookPanel" Grid.ColumnSpan="3" Visibility="Collapsed" Panel.ZIndex="20" KeyboardNavigation.TabNavigation="Cycle">
+            <Button Background="#88050810" BorderThickness="0" Click="Appearance_Click" Focusable="False"/>
+            <Border x:Name="LookCard" Background="{DynamicResource Panel}" Width="350" HorizontalAlignment="Center" VerticalAlignment="Center" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="18" Padding="24">
+                <StackPanel>
+                    <DockPanel>
+                        <Button Content="✕" DockPanel.Dock="Right" Click="Appearance_Click" ToolTip="Закрыть"/>
+                        <TextBlock Text="Оформление" FontWeight="SemiBold" FontSize="22"/>
+                    </DockPanel>
+                    <TextBlock Text="Цвет акцента" Foreground="{DynamicResource Soft}" Margin="0,18,0,10"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="MintChoice" Tag="0" ToolTip="Мята" Background="#55DEC2" Foreground="#091D26" Width="52" Height="34" Margin="0,0,10,0" Click="Look_Click"/>
+                        <Button x:Name="BlueChoice" Tag="1" ToolTip="Голубой" Background="#89AEFF" Foreground="#091D26" Width="52" Height="34" Margin="0,0,10,0" Click="Look_Click"/>
+                        <Button x:Name="VioletChoice" Tag="2" ToolTip="Лаванда" Background="#B6A1FF" Foreground="#091D26" Width="52" Height="34" Margin="0,0,10,0" Click="Look_Click"/>
+                    </StackPanel>
+                    <CheckBox x:Name="LightSwitch" Content="Светлая тема" Margin="0,14,0,0" Click="Look_Click"/>
+                    <CheckBox x:Name="CompactSwitch" Content="Компактные списки" Margin="0,14,0,0" Click="Look_Click"/>
+                    <CheckBox x:Name="LargeSwitch" Content="Крупный текст сообщений" Margin="0,14,0,0" Click="Look_Click"/>
+                    <CheckBox x:Name="MotionSwitch" Content="Анимации переходов" Margin="0,14,0,0" Click="Look_Click"/>
+                    <TextBlock Text="Изменения сохраняются сразу" Foreground="{DynamicResource Soft}" Margin="0,18,0,0"/>
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>
