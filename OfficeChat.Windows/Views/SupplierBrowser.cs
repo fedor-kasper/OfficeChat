@@ -25,7 +25,7 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
     {
         if (!SupplierInvoices.BrowserOnly(link.Name) && link.Name != AutorusSite.Id) return null;
         var site = new SupplierBrowser(link);
-        return SupplierInvoices.BrowserOnly(link.Name) || File.Exists(site.EnabledFile) ? site : null;
+        return File.Exists(site.EnabledFile) ? site : null;
     }
 
     private WebView2 CreateView() => new()
@@ -65,7 +65,8 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
             AutorusSite.Id => $"Войдите в аккаунт {link.Login} и откройте заказы.",
             _ => $"Войдите в кабинет «{SupplierSites.Title(link.Name)}» и проверьте аккаунт."
         }, VerticalAlignment = VerticalAlignment.Center });
-        var enable = new Button { Content = "Загружать через этот браузер", IsEnabled = false, Margin = new Thickness(10,0,10,0) };
+        var enable = new Button { Content = "Загружать для всех касс", IsEnabled = false, Margin = new Thickness(10,0,10,0),
+            ToolTip = "Кассы с тем же кодом получат накладные и баланс по сети. Сеанс браузера останется здесь." };
         bar.Children.Add(enable);
         enable.Click += (_, _) =>
         {

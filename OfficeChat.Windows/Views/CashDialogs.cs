@@ -119,7 +119,7 @@ public static class CashDialogs
                 _ => "Архив и баланс на сайте. Можно дополнительно сверять статусы через API."
             };
             if (SupplierInvoices.BrowserOnly(id))
-                siteHint.Text += " После сохранения войдите на сайте на каждом компьютере кассы. Пароль остаётся в браузере.";
+                siteHint.Text += " Войдите на одном компьютере. Остальные кассы с тем же кодом получат накладные по сети, пока этот ПК работает.";
             loginBox.Visibility = loginLabel.Visibility = SupplierInvoices.IsInvoiceSite(id) ? Visibility.Collapsed : Visibility.Visible;
             loginLabel.Text = id == AbsReport.Id ? "Номер договора до знака | в шапке АБС"
                 : SelectedSite() == AutorusSite.Id ? "Телефон или почта Авторуси" : "Логин";

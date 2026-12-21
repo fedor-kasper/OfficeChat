@@ -23,6 +23,9 @@ public sealed class CashStore : IDisposable
                 supplier TEXT PRIMARY KEY, manual INTEGER NOT NULL DEFAULT 0, alerts TEXT
             );
             CREATE TABLE IF NOT EXISTS forum_orders (link TEXT PRIMARY KEY, json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS cash_site_cache (
+                supplier TEXT PRIMARY KEY, link TEXT NOT NULL, data BLOB NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS operations (
                 id      TEXT PRIMARY KEY,
                 device  TEXT NOT NULL,
@@ -80,6 +83,25 @@ public sealed class CashStore : IDisposable
         cmd.CommandText = "INSERT OR REPLACE INTO forum_orders(link,json) VALUES($link,$json)";
         cmd.Parameters.AddWithValue("$link", link.ToString());
         cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(orders));
+        cmd.ExecuteNonQuery();
+    }
+
+    public byte[]? SiteCache(Guid supplier, Guid link)
+    {
+        using var cmd = _db.CreateCommand();
+        cmd.CommandText = "SELECT data FROM cash_site_cache WHERE supplier=$id AND link=$link";
+        cmd.Parameters.AddWithValue("$id", supplier.ToString());
+        cmd.Parameters.AddWithValue("$link", link.ToString());
+        return cmd.ExecuteScalar() as byte[];
+    }
+
+    public void SaveSiteCache(Guid supplier, Guid link, byte[] data)
+    {
+        using var cmd = _db.CreateCommand();
+        cmd.CommandText = "INSERT OR REPLACE INTO cash_site_cache(supplier,link,data) VALUES($id,$link,$data)";
+        cmd.Parameters.AddWithValue("$id", supplier.ToString());
+        cmd.Parameters.AddWithValue("$link", link.ToString());
+        cmd.Parameters.AddWithValue("$data", data);
         cmd.ExecuteNonQuery();
     }
 

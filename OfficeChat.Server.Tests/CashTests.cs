@@ -18,11 +18,12 @@ public class CashTests : IDisposable
         try { Directory.Delete(_folder, true); } catch (IOException) { }
     }
 
-    private CashService Create(string name, string code = "магазин-1", ISupplierSite? site = null)
+    private CashService Create(string name, string code = "магазин-1", ISupplierSite? site = null,
+        Func<CashOperation, ISupplierSite?>? localSite = null)
     {
         var settings = new AppSettings { DisplayName = name, CashMode = true, CashCode = code };
         var service = new CashService(settings, Path.Combine(_folder, name + ".db"), () => _network.Join(), _network.Context, site)
-            { AutoSync = false };
+            { AutoSync = false, LocalSite = localSite };
         service.Start();
         _services.Add(service);
         return service;
@@ -215,15 +216,178 @@ public class CashTests : IDisposable
     {
         public List<ExternalOrder> Orders { get; } = new();
         public List<ExternalReturn> Returns { get; } = new();
+        public long? Balance { get; set; }
+        public int Calls { get; private set; }
         public string? Error { get; set; }
         public (string Login, string Password, DateTime Since)? Last { get; private set; }
 
         public Task<SiteData> FetchAsync(string login, string password, DateTime since, CancellationToken cancel, SiteDebug? debug = null)
         {
+            Calls++;
             Last = (login, password, since);
             if (Error != null) throw new SiteException(Error);
-            return Task.FromResult(new SiteData(Orders.ToList(), Returns.ToList()));
+            return Task.FromResult(new SiteData(Orders.ToList(), Returns.ToList()) { Balance = Balance });
         }
+    }
+
+    [Fact]
+    public async Task Login_can_be_on_a_different_computer_for_each_supplier()
+    {
+        var a = new FakeSite { Balance = 101 };
+        var b = new FakeSite { Balance = 202 };
+        var first = Create("owner", localSite: link => link.Name == SupplierInvoices.Trinity ? a : null);
+        var second = Create("browser", localSite: link => link.Name == SupplierInvoices.EuroAuto ? b : null);
+        var receiver = Create("third");
+        first.Link(first.AddSupplier("A"), "trinity", "", DateTime.Today, SupplierInvoices.Trinity);
+        first.Link(first.AddSupplier("B"), "euro", "", DateTime.Today, SupplierInvoices.EuroAuto);
+        Sync();
+        await second.RefreshSitesAsync();
+        Sync();
+        await receiver.RefreshSitesAsync();
+        foreach (var service in _services)
+        {
+            Assert.Equal(101, service.Suppliers.Single(s => s.Name == "A").SiteBalance);
+            Assert.Equal(202, service.Suppliers.Single(s => s.Name == "B").SiteBalance);
+        }
+        Assert.Equal("", a.Last?.Password);
+        Assert.Equal("", b.Last?.Password);
+    }
+
+    [Fact]
+    public async Task Password_site_waits_for_its_origin_even_before_first_report()
+    {
+        var site = new FakeSite { Error = "Временно нет доступа" };
+        var owner = Create("main", site: site);
+        var other = Create("reader");
+        owner.Link(owner.AddSupplier("Фаворит"), "example", "secret", DateTime.Today, FavoritSite.Id);
+        Sync();
+        var supplier = Assert.Single(other.Suppliers);
+        await other.RefreshSitesAsync();
+        Assert.Contains("Ждём обновления от кассы", supplier.SiteStatus);
+        site.Error = null;
+        site.Balance = 400;
+        site.Orders.Add(new("42", DateTime.Today, "Отгружен", 333) { ExternalKey = "favorit:order:42" });
+        await owner.RefreshSitesAsync();
+        Sync();
+        Assert.Equal(400, supplier.SiteBalance);
+        Assert.Equal("42", Assert.Single(supplier.PendingOrders).Number);
+    }
+
+    [Fact]
+    public async Task Browser_session_on_one_till_supplies_others_and_remote_payment_cancels_the_alert()
+    {
+        var site = new FakeSite { Balance = -12500 };
+        var first = Create("source", site: site);
+        var second = Create("receiver");
+        var outside = Create("outside", code: "other");
+        var events = new List<bool>();
+        second.ShipmentDue += (_, _, repeat) => events.Add(repeat);
+        var supplier = first.AddSupplier("STparts");
+        first.Link(supplier, "stparts", "", DateTime.Today, SupplierInvoices.StParts);
+        Sync();
+        var seen = Assert.Single(second.Suppliers);
+        Assert.True(seen.SiteLoaded);
+        Assert.Empty(seen.PendingOrders);
+        site.Orders.Add(new("ST001", DateTime.Today, "Отгружен", 55000)
+            { Remaining = 12500, ExternalKey = "stparts:invoice:ST001" });
+        var before = site.Calls;
+        await second.RefreshFromPanelAsync(seen);
+        Sync();
+        Assert.Equal(before + 1, site.Calls);
+        await second.RefreshSitesAsync();
+        Assert.Equal(before + 1, site.Calls);
+        Assert.Contains("Получено от", seen.SiteStatus);
+        Assert.False(seen.SiteBalanceStale);
+        Assert.Equal(-12500, seen.SiteBalance);
+        var order = Assert.Single(seen.PendingOrders);
+        Assert.Equal(55000, order.Sum);
+        Assert.Equal(12500, order.ToPay);
+        Assert.False(Assert.Single(events));
+        Assert.Empty(outside.Suppliers);
+        Assert.Empty(seen.Entries);
+        second.RecordDelivery(seen, order.Sum, order.ToPay, "", order.External, CashPaymentMethod.Card);
+        Sync();
+        Assert.Empty(supplier.PendingOrders);
+        Assert.Equal(-42500, supplier.Balance);
+        await first.RefreshSitesAsync();
+        Sync();
+        second.CheckShipmentReminders(DateTimeOffset.UtcNow.AddHours(1));
+        Assert.Single(events);
+        Assert.Empty(seen.PendingOrders);
+        Assert.Single(seen.Entries);
+    }
+
+    [Fact]
+    public async Task Cached_browser_report_survives_restart_but_not_relink_and_does_not_repeat_alert()
+    {
+        var site = new FakeSite { Balance = 2300 };
+        site.Orders.Add(new("001", DateTime.Today, "Отгружен", 150) { ExternalKey = "abstd:invoice:001" });
+        var first = Create("publisher", site: site);
+        var supplier = first.AddSupplier("АБС");
+        first.Link(supplier, "0001", "", DateTime.Today, AbsReport.Id);
+        var second = Create("desk");
+        var events = new List<bool>();
+        second.ShipmentDue += (_, _, repeat) => events.Add(repeat);
+        Sync();
+        Assert.False(Assert.Single(events));
+        second.Dispose();
+        _services.Remove(second);
+        var restarted = Create("desk");
+        restarted.ShipmentDue += (_, _, repeat) => events.Add(repeat);
+        var restored = Assert.Single(restarted.Suppliers);
+        Assert.True(restored.SiteBalanceStale);
+        Assert.Single(restored.PendingOrders);
+        Assert.Equal(2300, restored.SiteBalance);
+        Sync();
+        Assert.False(restored.SiteBalanceStale);
+        Assert.Single(events);
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(51));
+        Assert.Equal(new[] { false, true }, events);
+        site.Error = "Сеанс завершён";
+        await first.RefreshSitesAsync();
+        Sync();
+        Assert.True(restored.SiteBalanceStale);
+        Assert.Single(restored.PendingOrders);
+        first.Link(supplier, "0002", "", DateTime.Today, AbsReport.Id);
+        Sync();
+        Assert.False(restored.SiteLoaded);
+        Assert.Empty(restored.PendingOrders);
+        Assert.Null(restored.SiteBalance);
+    }
+
+    [Fact]
+    public async Task Large_report_is_atomic_and_retries_dropped_packets_including_an_empty_replacement()
+    {
+        var site = new FakeSite();
+        var first = Create("provider", site: site);
+        var supplier = first.AddSupplier("Тринити");
+        first.Link(supplier, "trinity", "", DateTime.Today, SupplierInvoices.Trinity);
+        var second = Create("viewer");
+        Sync();
+        var seen = Assert.Single(second.Suppliers);
+        var sizes = new List<int>();
+        second.Changed += () => sizes.Add(seen.PendingOrders.Count);
+        for (int n = 0; n < 800; n++)
+        {
+            var number = Guid.NewGuid().ToString("N");
+            site.Orders.Add(new(number, DateTime.Today, "Отгружен", n + 1) { ExternalKey = "trinity-parts:invoice:" + number });
+        }
+        _network.Offline = true;
+        await first.RefreshSitesAsync();
+        Sync();
+        Assert.Empty(seen.PendingOrders);
+        _network.Offline = false;
+        _network.DropEvery = 7;
+        Sync(50);
+        _network.DropEvery = 0;
+        Sync();
+        Assert.Equal(800, seen.PendingOrders.Count);
+        Assert.All(sizes, count => Assert.True(count == 0 || count == 800));
+        site.Orders.Clear();
+        await first.RefreshSitesAsync();
+        Sync();
+        Assert.Empty(seen.PendingOrders);
+        Assert.True(seen.SiteLoaded);
     }
 
     [Fact]

@@ -379,12 +379,12 @@ public partial class CashPanel : UserControl
 
     private async void RefreshSite_Click(object sender, RoutedEventArgs e)
     {
-        if (_cash == null) return;
+        if (_cash == null || _supplier == null) return;
         RefreshSiteButton.IsEnabled = false;
         SiteStatusText.Text = "Загружаем заказы с сайта…";
         try
         {
-            await _cash.RefreshSitesAsync();
+            await _cash.RefreshFromPanelAsync(_supplier);
         }
         finally
         {

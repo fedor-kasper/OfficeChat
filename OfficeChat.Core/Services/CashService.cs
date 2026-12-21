@@ -30,7 +30,7 @@ public interface ICashTransport : IDisposable
 /// записи догонят остальных, когда связь появится. Пакеты зашифрованы ключом из кода кассы (AES-GCM):
 /// чужие компьютеры их не прочитают и не подделают. Работает в UI-потоке.
 /// </summary>
-public sealed class CashService : IDisposable
+public sealed partial class CashService : IDisposable
 {
     public const int SyncPort = 45683;
 
@@ -160,6 +160,9 @@ public sealed class CashService : IDisposable
         _alertTimer?.Dispose();
         _alertTimer = null;
         _alerts.Clear();
+        _outgoingSites.Clear();
+        _incomingSites.Clear();
+        _key = null;
         if (_transport != null)
         {
             _transport.Received -= OnReceived;
@@ -180,6 +183,7 @@ public sealed class CashService : IDisposable
         var stale = _peers.Where(p => DateTime.UtcNow - p.Value.LastSeen > PeerTimeout).Select(p => p.Key).ToList();
         foreach (var id in stale) _peers.Remove(id);
         if (stale.Count > 0) PeersChanged?.Invoke();
+        CheckSiteSources();
         if (Seal(Hello()) is { } data) _transport.Broadcast(data);
     }
 
@@ -376,12 +380,15 @@ public sealed class CashService : IDisposable
         {
             if (previousLinks.GetValueOrDefault(supplier.Id) != supplier.Link)
             {
+                if (previousLinks.GetValueOrDefault(supplier.Id) is { } previous) ForgetSite(previous.Id);
                 _siteOrders.Remove(supplier.Id);
                 _alerts.Remove(supplier.Id);
                 supplier.SiteBalance = null;
                 supplier.SiteBalanceUpdatedAt = null;
                 supplier.SitePayments = new();
                 supplier.ActiveForumOrders = new();
+                supplier.SiteStatus = "";
+                if (supplier.Link != null) RestoreSite(supplier);
             }
             long balance = 0;
             foreach (var entry in supplier.Entries)
@@ -587,8 +594,20 @@ public sealed class CashService : IDisposable
     private async Task RefreshSupplierCoreAsync(Supplier supplier, SiteDebug? debug, CancellationToken cancel)
     {
         var link = supplier.Link!;
+        var local = _site ?? LocalSite?.Invoke(link);
+        // A linked site has one automatic login. A local browser session may be on any till.
+        if (local == null && (SupplierInvoices.BrowserOnly(link.Name) ||
+            (!string.IsNullOrWhiteSpace(_settings.CashCode) && link.DeviceId != _settings.CashDeviceId) ||
+            RemoteSource(link) != null))
+        {
+            _outgoingSites.Remove(link.Id);
+            ShowRemoteStatus(supplier, debug);
+            Changed?.Invoke();
+            return;
+        }
         supplier.SiteBalanceStale = true;
-        if (UnprotectSecret(link.Secret) is not { } password)
+        if ((SupplierInvoices.BrowserOnly(link.Name) || (local != null && _site == null)
+                ? "" : UnprotectSecret(link.Secret)) is not { } password)
         {
             supplier.SiteStatus = "Не удалось расшифровать пароль сайта (сменили код кассы?) — подключите сайт заново";
             debug?.Line(supplier.SiteStatus);
@@ -604,9 +623,7 @@ public sealed class CashService : IDisposable
             SiteData data;
             try
             {
-                var site = _site ?? LocalSite?.Invoke(link) ?? (SupplierInvoices.BrowserOnly(link.Name)
-                    ? throw new SiteException($"Для загрузки {SupplierSites.Title(link.Name)} нужна касса Windows")
-                    : SupplierSites.Create(link.Name));
+                var site = local ?? SupplierSites.Create(link.Name);
                 data = await site.FetchAsync(link.Login, password, start, cancel, debug);
             }
             catch (Exception ex) when (useApi && !cancel.IsCancellationRequested && ex is SiteException or HttpRequestException)
@@ -644,6 +661,12 @@ public sealed class CashService : IDisposable
                 debug?.Line("Ответ не применён: подключение поставщика изменилось во время загрузки");
                 return;
             }
+            if (local == null && RemoteSource(link) != null)
+            {
+                ShowRemoteStatus(supplier, debug);
+                Changed?.Invoke();
+                return;
+            }
             if (link.Name == ForumAutoSite.Id)
             {
                 supplier.ActiveForumOrders = data.MergeForumOrders(current);
@@ -662,6 +685,8 @@ public sealed class CashService : IDisposable
             var added = ApplyReturns(supplier, data.Returns, debug);
             Rebuild();
             ObserveShipments(supplier, DateTimeOffset.UtcNow);
+            if (!archiveFailed && data.Warning.Length == 0) PublishSite(supplier, local != null, debug);
+            else _outgoingSites.Remove(link.Id);
             var since = link.Since?.Date ?? DateTime.Today;
             supplier.SiteStatus = SupplierInvoices.BrowserOnly(link.Name)
                 ? $"Обновлено в {DateTime.Now:HH:mm} · накладных в отчёте с {since:dd.MM}: {data.Orders.Count}"
@@ -677,12 +702,22 @@ public sealed class CashService : IDisposable
         }
         catch (SiteException ex)
         {
+            if (cancel.IsCancellationRequested || supplier.Link != link) return;
+            _outgoingSites.Remove(link.Id);
+            if (local == null && RemoteSource(link) != null)
+            {
+                ShowRemoteStatus(supplier, debug);
+                Changed?.Invoke();
+                return;
+            }
             debug?.Line($"ОШИБКА сайта: {ex}");
             supplier.SiteStatus = $"Сайт ({DateTime.Now:HH:mm}): {ex.Message}";
             Log.Warn($"Касса: сайт {link.Login}: {ex.Message}", ex.InnerException);
         }
         catch (Exception ex) when (debug != null)
         {
+            if (cancel.IsCancellationRequested || supplier.Link != link) return;
+            _outgoingSites.Remove(link.Id);
             // В отладке любая ошибка — в отчёт (и на экран), а не падение программы.
             supplier.SiteStatus = $"Сайт ({DateTime.Now:HH:mm}): {ex.GetType().Name}: {ex.Message}";
             debug.Line($"НЕОЖИДАННАЯ ОШИБКА: {ex}");
@@ -792,6 +827,7 @@ public sealed class CashService : IDisposable
         public bool WasInSync { get; set; }
         public DateTime LastHelloReply { get; set; }
         public DateTime LastFullRequest { get; set; }
+        public Dictionary<Guid, CashSiteOffer> Sites { get; set; } = new();
     }
 
     private CashPacket Hello() => new()
@@ -802,6 +838,7 @@ public sealed class CashService : IDisposable
         Author = _settings.DisplayName,
         Vector = new Dictionary<Guid, long>(_contiguous),
         Count = _ops.Count,
+        Sites = SiteOffers(),
     };
 
     private bool InSyncWith(Dictionary<Guid, long> vector, int count) =>
@@ -810,8 +847,9 @@ public sealed class CashService : IDisposable
 
     private void OnReceived(byte[] data, IPEndPoint from)
     {
+        var generation = _siteStop;
         if (Open(data) is not { } packet) return;
-        _ui.Post(_ => Handle(packet, from), null);
+        _ui.Post(_ => { if (!generation.IsCancellationRequested) Handle(packet, from); }, null);
     }
 
     /// <summary>Пакет от другого компьютера кассы (в UI-потоке).</summary>
@@ -825,6 +863,9 @@ public sealed class CashService : IDisposable
                 break;
             case CashPacket.OpsType when packet.Ops != null:
                 Receive(packet.Ops);
+                break;
+            case CashPacket.SiteRequestType or CashPacket.SitePartType or CashPacket.SiteRefreshType:
+                HandleSitePacket(packet, from);
                 break;
             case CashPacket.WantAllType:
                 // У него столько же записей по номерам, но меньше по счёту — шлём всё, пусть сам разберётся.
@@ -868,6 +909,7 @@ public sealed class CashService : IDisposable
         }
 
         if (!RefreshPeerSync() && isNew) PeersChanged?.Invoke();
+        OnSiteOffers(peer, hello.Sites);
     }
 
     /// <summary>Пересчитать «всё совпадает» по каждому компьютеру; true — что-то поменялось (и сообщили).</summary>
@@ -977,6 +1019,14 @@ public sealed class CashPacket
     public const string HelloType = "hello";
     public const string OpsType = "ops";
     public const string WantAllType = "want-all";
+    public const string SiteRequestType = "site-get";
+    public const string SitePartType = "site-part";
+    public const string SiteRefreshType = "site-refresh";
+
+    [JsonPropertyName("sites"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<Guid, CashSiteOffer>? Sites { get; set; }
+    [JsonPropertyName("site"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CashSitePart? Site { get; set; }
 
     [JsonPropertyName("t")] public string Type { get; set; } = HelloType;
     [JsonPropertyName("dev")] public Guid DeviceId { get; set; }

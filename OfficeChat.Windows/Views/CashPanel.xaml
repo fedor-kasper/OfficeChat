@@ -52,7 +52,7 @@
                             Margin="0,0,6,0" Click="DebugSite_Click"
                             ToolTip="Сходить на сайт и сохранить всё, что пришло, в файл для разработчика (пароль туда не попадает)" />
                     <Button x:Name="BrowserLogin" DockPanel.Dock="Right" Content="Войти" Padding="8,2" FontSize="12"
-                            Margin="0,0,6,0" Click="BrowserLogin_Click" ToolTip="Вход и загрузка через браузер на этом компьютере" />
+                            Margin="0,0,6,0" Click="BrowserLogin_Click" ToolTip="Войти на этом ПК. Если накладные приходят с другой кассы, повторный вход не нужен." />
                     <TextBlock x:Name="SiteTitle" TextWrapping="Wrap" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </DockPanel>
                 <TextBlock x:Name="SiteStatusText" FontSize="12" Margin="0,6,0,4" TextWrapping="Wrap"
