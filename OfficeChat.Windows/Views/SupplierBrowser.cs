@@ -10,8 +10,15 @@ using OfficeChat.Services;
 namespace OfficeChat.Views;
 
 // Each link gets its own local browser profile. No browser cookies enter the shared cash ledger.
-internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
+internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite, IDisposable
 {
+    // STparts can end a session when the last window in the profile closes.
+    // Keep the exact authenticated tab, including its in-memory state, until this till stops.
+    private Window? _stWindow;
+    private WebView2? _stView;
+    private SiteData? _verified;
+    public bool Connected => _stView != null;
+
     private readonly string _profile = Path.Combine(SettingsService.DataFolder, "SupplierBrowser", link.Id.ToString("N"));
     private string EnabledFile => Path.Combine(_profile, "enabled");
     private Uri Target { get; } = link.Name switch
@@ -36,7 +43,7 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
     private bool Trusted(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) &&
         u.Scheme == "https" && u.IsDefaultPort && u.Host == Target.Host;
 
-    private async Task Initialize(WebView2 view, CancellationToken token)
+    private async Task Initialize(WebView2 view, CancellationToken token, SiteDebug? debug = null)
     {
         await view.EnsureCoreWebView2Async().WaitAsync(token);
         var core = view.CoreWebView2;
@@ -45,19 +52,37 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
         core.NewWindowRequested += (_, e) => e.Handled = true;
         core.NavigationStarting += (_, e) => e.Cancel = !Trusted(e.Uri);
         core.DownloadStarting += (_, e) => e.Cancel = true;
+        if (link.Name == SupplierInvoices.StParts && debug != null)
+        {
+            core.NavigationStarting += (_, e) =>
+            {
+                var target = Uri.TryCreate(e.Uri, UriKind.Absolute, out var u) && Trusted(e.Uri)
+                    ? u.AbsolutePath == Target.AbsolutePath ? u.Query == "?api" ? "финансы" : "кабинет" : "другой раздел"
+                    : "другой домен";
+                debug.Line($"STparts · переход {e.NavigationId}: {target}, перенаправление={e.IsRedirected}, отменён={e.Cancel}");
+            };
+            core.NavigationCompleted += (_, e) => debug.Line($"STparts · загрузка {e.NavigationId}: HTTP {e.HttpStatusCode}, {e.WebErrorStatus}");
+        }
         view.Source = Target;
     }
 
     public bool Connect(Window? owner)
     {
-        using var view = CreateView();
-        using var stop = new CancellationTokenSource();
+        var view = CreateView();
+        var stop = new CancellationTokenSource();
+        var cancel = stop.Token;
+        var st = link.Name == SupplierInvoices.StParts;
         var panel = new DockPanel();
         var window = new Window { Title = "Вход · " + Target.Host, Owner = owner, Width = 1080, Height = 750,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel };
         var bar = new WrapPanel { Margin = new Thickness(10) };
         DockPanel.SetDock(bar, Dock.Top);
         panel.Children.Add(bar);
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 0, 12, 10),
+            Visibility = st ? Visibility.Visible : Visibility.Collapsed,
+            Text = "После входа дождитесь баланса. Кнопка «Загружать для всех касс» проверит отгрузки в этом окне." };
+        DockPanel.SetDock(status, Dock.Top);
+        panel.Children.Add(status);
         panel.Children.Add(view);
         bar.Children.Add(new TextBlock { Text = link.Name switch
         {
@@ -68,16 +93,54 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
         var enable = new Button { Content = "Загружать для всех касс", IsEnabled = false, Margin = new Thickness(10,0,10,0),
             ToolTip = "Кассы с тем же кодом получат накладные и баланс по сети. Сеанс браузера останется здесь." };
         bar.Children.Add(enable);
-        enable.Click += (_, _) =>
+        var disable = new Button { Content = SupplierInvoices.BrowserOnly(link.Name) ? "Остановить загрузку" : "Вернуть обычную загрузку" };
+        enable.Click += async (_, _) =>
         {
+            var debug = st ? new SiteDebug(link.Name) : null;
             try
             {
+                if (st)
+                {
+                    enable.IsEnabled = disable.IsEnabled = false;
+                    status.Text = "Проверяем вход, баланс и накладные STparts…";
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(45));
+                    var reader = new InvoiceReader(view, debug, timeout.Token);
+                    _verified = await reader.ReadAsync(link.Name, link.Since?.LocalDateTime ?? DateTime.Today)
+                        ?? throw new SiteException("Не удалось прочитать отчёт STparts.");
+                    cancel.ThrowIfCancellationRequested();
+                }
                 File.WriteAllText(EnabledFile, "");
+                if (st)
+                {
+                    _stView = view;
+                    _stWindow = window;
+                    window.Hide();
+                    return;
+                }
                 window.DialogResult = true;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { MessageBox.Show(window, ex.Message); }
+            catch (Exception ex)
+            {
+                if (cancel.IsCancellationRequested) return;
+                if (!st) { MessageBox.Show(window, ex.Message); return; }
+                status.Text = ex switch
+                {
+                    SiteException => ex.Message,
+                    OperationCanceledException => "STparts не ответил вовремя. Повторите проверку.",
+                    IOException or UnauthorizedAccessException => "Не удалось сохранить подключение на этом ПК.",
+                    _ => "Не удалось проверить STparts. Откройте финансовую информацию и повторите проверку."
+                };
+                debug?.Line($"STparts · {ex.GetType().Name} · {status.Text}");
+                enable.IsEnabled = disable.IsEnabled = true;
+            }
+            finally
+            {
+                if (debug != null)
+                    try { debug.Save(automatic: true); }
+                    catch (Exception ex) { Log.Warn("Касса: не удалось сохранить проверку входа STparts", ex); }
+            }
         };
-        var disable = new Button { Content = SupplierInvoices.BrowserOnly(link.Name) ? "Остановить загрузку" : "Вернуть обычную загрузку" };
         bar.Children.Add(disable);
         disable.Click += (_, _) =>
         {
@@ -86,15 +149,50 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
         };
         window.Loaded += async (_, _) =>
         {
-            try { await Initialize(view, stop.Token); enable.IsEnabled = true; }
-            catch (Exception ex) when (!stop.IsCancellationRequested)
+            try { await Initialize(view, cancel); enable.IsEnabled = true; }
+            catch (Exception ex) when (!cancel.IsCancellationRequested)
             {
                 MessageBox.Show(window, "Не удалось открыть WebView2. " + ex.Message);
             }
-            catch (Exception) when (stop.IsCancellationRequested) { }
+            catch (Exception) when (cancel.IsCancellationRequested) { }
         };
-        window.Closed += (_, _) => stop.Cancel();
-        return window.ShowDialog() == true;
+        window.Closed += (_, _) =>
+        {
+            stop.Cancel();
+            stop.Dispose();
+            view.Dispose();
+            _stWindow = null;
+            _stView = null;
+            _verified = null;
+        };
+        return window.ShowDialog() == true || Connected;
+    }
+
+    public void Dispose() => _stWindow?.Close();
+
+    private async Task<SiteData> RefreshStAsync(WebView2 view, DateTime since, SiteDebug? debug, CancellationToken token)
+    {
+        if (_verified is { } report)
+        {
+            _verified = null;
+            debug?.Line($"STparts · проверено при входе, накладных {report.Orders.Count}");
+            return report;
+        }
+        var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Complete(object? sender, Microsoft.Web.WebView2.Core.CoreWebView2NavigationCompletedEventArgs e)
+        {
+            debug?.Line($"STparts · обновление: HTTP {e.HttpStatusCode}, {e.WebErrorStatus}");
+            finished.TrySetResult(e.IsSuccess && e.HttpStatusCode == 200);
+        }
+        view.NavigationCompleted += Complete;
+        try
+        {
+            view.Reload();
+            if (!await finished.Task.WaitAsync(token)) throw new SiteException("STparts не обновил страницу отчёта.");
+        }
+        finally { view.NavigationCompleted -= Complete; }
+        return await new InvoiceReader(view, debug, token).ReadAsync(link.Name, since)
+            ?? throw new SiteException("STparts не вернул отчёт.");
     }
 
     public async Task<SiteData> FetchAsync(string login, string password, DateTime since, CancellationToken cancel, SiteDebug? debug = null)
@@ -103,6 +201,17 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(75));
         var token = timeout.Token;
+        if (_stView is { } session)
+        {
+            try
+            {
+                var report = await RefreshStAsync(session, since, debug, token);
+                if (_stView != session || !File.Exists(EnabledFile)) throw new SiteException("Загрузка STparts остановлена.");
+                return report;
+            }
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+            { throw new SiteException("STparts не ответил вовремя."); }
+        }
         using var view = CreateView();
         var host = new Window { Content = view, Width = 1200, Height = 720, ShowActivated = false,
             ShowInTaskbar = false, Opacity = 0, WindowStyle = WindowStyle.None, Left = -30000 };
@@ -110,8 +219,10 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
         {
             host.Show();
             debug?.Line($"Браузер: {Target.Host}");
-            await Initialize(view, token);
+            await Initialize(view, token, debug);
             var reader = new InvoiceReader(view, debug, token);
+            if (link.Name == SupplierInvoices.StParts)
+                return await reader.ReadAsync(link.Name, since) ?? throw new SiteException("STparts не вернул отчёт.");
             for (int attempt = 0; attempt < 60; attempt++)
             {
                 await Task.Delay(400, token);

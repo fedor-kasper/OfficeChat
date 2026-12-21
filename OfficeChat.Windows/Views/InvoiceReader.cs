@@ -39,19 +39,7 @@ internal sealed class InvoiceReader(WebView2 view, SiteDebug? debug, Cancellatio
                 return SupplierInvoices.ParseTrinity(rows, first.Balance, since, debug);
 
             case SupplierInvoices.StParts:
-                // Open the finance tab from the cabinet, as the site expects a navigation from its own page.
-                if (view.Source.Query != "?api")
-                {
-                    await view.ExecuteScriptAsync("""
-                        if (Array.from(document.links).some(a => a.pathname === '/personal_cabinet' && a.search === '?api'))
-                          location.assign('/personal_cabinet?api');
-                        """).WaitAsync(token);
-                    return null;
-                }
-                var st = await Read<StPage>(StScript);
-                if (st == null) return null;
-                debug?.Line($"STparts · отгрузок {st.Cards.Length}");
-                return SupplierInvoices.ParseSt(st.Cards, st.Balance, since, debug);
+                return await ReadStAsync(since);
 
             case SupplierInvoices.EuroAuto:
                 var eu = await Read<EuroPage>(EuroScript);
@@ -121,6 +109,68 @@ internal sealed class InvoiceReader(WebView2 view, SiteDebug? debug, Cancellatio
         return {Balance: text(balance?.cells[1]), Rows: rows,
           Next: next ? Number(new URL(next.getAttribute('href'), location.origin).searchParams.get('page')) || -1 : 0};
         """;
+
+    private sealed record StState(bool Cabinet, bool Finance, bool Link, bool Login, bool SignedIn,
+        bool Widget, int Balances, bool List, int Invoices);
+
+    // Both the login screen and the finance widget can return HTTP 200 at /personal_cabinet?api.
+    // Wait for the widget itself and navigate only once, even if the previous document is still visible.
+    private async Task<SiteData> ReadStAsync(DateTime since)
+    {
+        StState? previous = null;
+        int loginChecks = 0;
+        bool openedCabinet = false, openedFinance = false;
+        for (int i = 0; i < 80; i++)
+        {
+            await Task.Delay(350, token);
+            var state = await Read<StState>("""
+                if (location.origin !== 'https://stparts.ru' || !doc.body || doc.readyState === 'loading') return null;
+                return {
+                  Cabinet: location.pathname.replace(/\/$/,'') === '/personal_cabinet',
+                  Finance: new URLSearchParams(location.search).has('api'),
+                  Link: Array.from(doc.links).some(a => a.pathname === '/personal_cabinet' && a.search === '?api'),
+                  Login: Array.from(doc.querySelectorAll('input[type=password]')).some(e => e.offsetWidth),
+                  SignedIn: /Вы подключены как|Ваш баланс|Личный кабинет\s+Выход/.test(doc.body.innerText),
+                  Widget: !!doc.querySelector('.finance-widget'),
+                  Balances: doc.querySelectorAll('.summary-item').length,
+                  List: !!doc.querySelector('#shipments-container'),
+                  Invoices: doc.querySelectorAll('.shipment-card').length
+                };
+                """);
+            if (state == null) continue;
+            if (state != previous) debug?.Line($"STparts · страница {state}");
+            previous = state;
+            if (state.List)
+            {
+                var report = await Read<StPage>(StScript);
+                if (report == null) continue;
+                debug?.Line($"STparts · отгрузок {report.Cards.Length}");
+                return SupplierInvoices.ParseSt(report.Cards, report.Balance, since, debug);
+            }
+            if (state.Login && !state.SignedIn && !state.Widget)
+            {
+                if (++loginChecks >= 4)
+                    throw new SiteException("STparts показывает форму входа. Войдите в кабинет и дождитесь появления баланса.");
+                continue;
+            }
+            loginChecks = 0;
+            if (state.Finance || state.Widget || openedFinance) continue;
+            if (state.Link)
+            {
+                openedFinance = true;
+                debug?.Line("STparts · открываем финансовую информацию");
+                await view.ExecuteScriptAsync("location.assign('https://stparts.ru/personal_cabinet?api')").WaitAsync(token);
+            }
+            else if (!state.Cabinet && !openedCabinet && state.SignedIn)
+            {
+                openedCabinet = true;
+                view.Source = Target(SupplierInvoices.StParts);
+            }
+        }
+        throw new SiteException(previous?.Finance == true || previous?.Widget == true
+            ? "STparts не загрузил отгрузки. Проверьте раздел «Финансовая информация» и повторите проверку."
+            : "STparts не открыл финансовую информацию. Откройте её в личном кабинете и повторите проверку.");
+    }
 
     private const string StScript = """
         const text = e => (e?.innerText || '').replace(/\s+/g,' ').trim();

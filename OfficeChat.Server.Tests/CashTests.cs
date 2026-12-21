@@ -231,6 +231,32 @@ public class CashTests : IDisposable
     }
 
     [Fact]
+    public async Task Verified_STparts_session_updates_only_that_supplier_and_publishes_to_other_tills()
+    {
+        var other = new FakeSite { Balance = 101 };
+        var st = new FakeSite { Balance = -200, Error = "STparts показывает форму входа" };
+        var owner = Create("main", localSite: link => link.Name == SupplierInvoices.StParts ? st : other);
+        var receiver = Create("viewer");
+        owner.Link(owner.AddSupplier("Другой"), "trinity", "", DateTime.Today, SupplierInvoices.Trinity);
+        var supplier = owner.AddSupplier("STparts");
+        owner.Link(supplier, "stparts", "", DateTime.Today, SupplierInvoices.StParts);
+        Assert.Contains("форму входа", supplier.SiteStatus);
+        var before = other.Calls;
+        st.Error = null;
+        st.Orders.Add(new("ST1", DateTime.Today, "Отгружен", 300) { ExternalKey = "stparts:invoice:ST1", Remaining = 200 });
+        await owner.RefreshConnectedSiteAsync(supplier);
+        Sync();
+        var seen = receiver.Suppliers.Single(s => s.Name == "STparts");
+        Assert.Equal(200, Assert.Single(seen.PendingOrders).ToPay);
+        Assert.Equal(-200, seen.SiteBalance);
+        st.Orders.Clear();
+        await owner.RefreshFromPanelAsync(supplier);
+        Sync();
+        Assert.Empty(seen.PendingOrders);
+        Assert.Equal(before, other.Calls);
+    }
+
+    [Fact]
     public async Task Login_can_be_on_a_different_computer_for_each_supplier()
     {
         var a = new FakeSite { Balance = 101 };

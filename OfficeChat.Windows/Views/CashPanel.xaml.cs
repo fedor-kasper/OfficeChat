@@ -19,6 +19,15 @@ public partial class CashPanel : UserControl
 
     private readonly System.Collections.ObjectModel.ObservableCollection<ExternalOrder> _pending = [];
     private CashService? _cash;
+    private readonly Dictionary<Guid, SupplierBrowser> _stSessions = [];
+    internal ISupplierSite? ResolveSite(CashOperation link) =>
+        _stSessions.TryGetValue(link.Id, out var session) && session.Connected ? session : SupplierBrowser.Resolve(link);
+
+    internal void CloseSessions()
+    {
+        foreach (var session in _stSessions.Values) session.Dispose();
+        _stSessions.Clear();
+    }
     private Supplier? _supplier;
     private CashKind _kind = CashKind.Delivery;
     private ExternalOrder[] _invoices = [];
@@ -45,6 +54,8 @@ public partial class CashPanel : UserControl
         _cash = cash;
         cash.Changed += () =>
         {
+            foreach (var id in _stSessions.Keys.Where(id => !cash.Suppliers.Any(s => s.Link?.Id == id)).ToList())
+                if (_stSessions.Remove(id, out var session)) session.Dispose();
             if (_supplier != null && IsVisible) Refresh();
         };
     }
@@ -425,7 +436,18 @@ public partial class CashPanel : UserControl
     private async void BrowserLogin_Click(object sender, RoutedEventArgs e)
     {
         if (_cash == null || _supplier?.Link is not { } link) return;
-        if (new SupplierBrowser(link).Connect(Window.GetWindow(this))) await _cash.RefreshSitesAsync();
+        var supplier = _supplier;
+        var browser = new SupplierBrowser(link);
+        if (!browser.Connect(Window.GetWindow(this))) return;
+        if (supplier.Link != link || !_cash.Suppliers.Contains(supplier)) { browser.Dispose(); return; }
+        if (link.Name == SupplierInvoices.StParts)
+        {
+            if (_stSessions.Remove(link.Id, out var old)) old.Dispose();
+            if (browser.Connected) _stSessions.Add(link.Id, browser);
+            await _cash.RefreshConnectedSiteAsync(supplier);
+            return;
+        }
+        await _cash.RefreshSitesAsync();
     }
 
     private void Site_Click(object sender, RoutedEventArgs e)

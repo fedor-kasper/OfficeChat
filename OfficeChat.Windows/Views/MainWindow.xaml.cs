@@ -133,7 +133,7 @@ public partial class MainWindow : Window
         _reminders.Start();
         UpdateRemindersButton();
 
-        _cash = new CashService(settings) { LocalSite = SupplierBrowser.Resolve };
+        _cash = new CashService(settings) { LocalSite = CashView.ResolveSite };
         CashView.Attach(_cash);
         CashView.Closed += ShowReminders;
         _cash.Changed += UpdateCashSidebar;
@@ -1180,6 +1180,7 @@ public partial class MainWindow : Window
         else
         {
             _cash.Stop();
+            CashView.CloseSessions();
             _notifications.RefreshShipments([]);
             if (CashView.IsVisible) ShowReminders();
         }
@@ -1415,6 +1416,7 @@ public partial class MainWindow : Window
         _updates.Dispose();
         _reminders.Dispose();
         _cash.Dispose();
+        CashView.CloseSessions();
         _games.LeaveAll();
         _games.Dispose();
         _notifications.CloseAll();

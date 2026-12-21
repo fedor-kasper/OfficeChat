@@ -263,7 +263,7 @@ public sealed partial class CashService
         {
             if (DateTime.UtcNow - pub.LastRequest < TimeSpan.FromMinutes(1) || _refreshingSites) return;
             pub.LastRequest = DateTime.UtcNow;
-            _ = RefreshRequestedSiteAsync(supplier);
+            _ = RefreshConnectedSiteAsync(supplier);
             return;
         }
         for (int i = part.Index; i < Math.Min(pub.Offer.Parts, part.Index + SiteWindow); i++)
@@ -274,15 +274,20 @@ public sealed partial class CashService
         }
     }
 
-    private async Task RefreshRequestedSiteAsync(Supplier supplier)
+    public async Task RefreshConnectedSiteAsync(Supplier supplier)
     {
-        try { await RefreshSupplierAsync(supplier, new SiteDebug(supplier.Link!.Name)); }
-        catch (Exception ex) { Log.Warn("Касса: ошибка обновления по запросу другой кассы", ex); }
+        if (_disposed || !_settings.CashMode || supplier.Link == null) return;
+        var debug = new SiteDebug(supplier.Link.Name);
+        try { await RefreshSupplierAsync(supplier, debug); }
+        catch (Exception ex) { Log.Warn("Касса: ошибка обновления поставщика", ex); }
+        try { debug.Save(automatic: true); }
+        catch (Exception ex) { Log.Warn("Касса: не удалось сохранить отчёт", ex); }
     }
 
     public Task RefreshFromPanelAsync(Supplier supplier)
     {
-        if (supplier.Link is not { } link || RemoteSource(link) is not { } peer) return RefreshSitesAsync();
+        if (supplier.Link is not { } link || RemoteSource(link) is not { } peer)
+            return supplier.Link?.Name == SupplierInvoices.StParts ? RefreshConnectedSiteAsync(supplier) : RefreshSitesAsync();
         SendSite(peer, CashPacket.SiteRefreshType, new(link.Id, peer.Sites[link.Id].Version));
         supplier.SiteStatus = $"Запрос отправлен на {peer.Machine} в {DateTime.Now:HH:mm}" +
             (supplier.SiteBalanceUpdatedAt is { } last ? $" · данные на {last:dd.MM HH:mm}" : "");
