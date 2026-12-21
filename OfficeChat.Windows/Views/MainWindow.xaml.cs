@@ -1240,8 +1240,11 @@ public partial class MainWindow : Window
         _openingSupplier = false;
         RemindersView.Visibility = Visibility.Collapsed;
         ChatPanel.Visibility = Visibility.Collapsed;
-        CashView.Visibility = Visibility.Visible;
-        Enter(CashView);
+        if (CashView.Visibility != Visibility.Visible)
+        {
+            CashView.Visibility = Visibility.Visible;
+            Enter(CashView);
+        }
         CashView.Show(supplier);
     }
 

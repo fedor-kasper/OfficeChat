@@ -69,7 +69,9 @@ public partial class CashPanel : UserControl
             ClearForm();
             _pending.Clear();
             ForumOrdersBox.IsExpanded = false;
-            PanelScroll.ScrollToTop();
+            SitePaymentsBox.IsExpanded = false;
+            if (History.Template.FindName("PanelScroll", History) is ScrollViewer scroll)
+                scroll.ScrollToTop();
         }
         _supplier = supplier;
         SelectTab(_kind);
@@ -141,21 +143,49 @@ public partial class CashPanel : UserControl
             SitePaymentsList.ItemsSource = s.SitePayments;
             SitePaymentsBox.Visibility = link.Name == FavoritSite.Id ? Visibility.Visible : Visibility.Collapsed;
             SitePaymentsBox.Header = $"Оплаты на сайте для сверки: {s.SitePayments.Count} (не добавляются повторно в кассу)";
-            // Не пересоздаём карточки с введённой суммой при фоновой синхронизации.
-            for (int i = _pending.Count - 1; i >= 0; i--)
-                if (!s.PendingOrders.Contains(_pending[i])) _pending.RemoveAt(i);
-            for (int i = 0; i < s.PendingOrders.Count; i++)
-            {
-                var index = _pending.IndexOf(s.PendingOrders[i]);
-                if (index < 0) _pending.Insert(i, s.PendingOrders[i]);
-                else if (index != i) _pending.Move(index, i);
-            }
+            SyncPending(s.PendingOrders);
         }
 
         RefreshInvoices();
-        History.ItemsSource = s.Entries.AsEnumerable().Reverse().ToList();
+        if (!SameHistory(s.Entries))
+            HistoryRows.Collection = s.Entries.AsEnumerable().Reverse().ToArray();
         EmptyText.Visibility = s.Entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdatePreview();
+    }
+
+    private void SyncPending(List<ExternalOrder> orders)
+    {
+        // Сохраняем поля с введёнными суммами при фоновой синхронизации.
+        if (_pending.SequenceEqual(orders)) return;
+        var remaining = orders.ToHashSet();
+        for (int i = _pending.Count - 1; i >= 0; i--)
+            if (!remaining.Contains(_pending[i])) _pending.RemoveAt(i);
+        for (int i = 0; i < orders.Count; i++)
+        {
+            if (i == _pending.Count) _pending.Add(orders[i]);
+            else if (_pending[i] != orders[i])
+            {
+                var index = _pending.IndexOf(orders[i]);
+                if (index < 0) _pending.Insert(i, orders[i]);
+                else _pending.Move(index, i);
+            }
+        }
+    }
+
+    // Синхронизация пересчитывает CashEntry даже у других поставщиков.
+    // Не сбрасываем прокрутку и карточки, если операции и результат расчёта те же.
+    private bool SameHistory(List<CashEntry> entries)
+    {
+        if (HistoryRows.Collection is not CashEntry[] rows || rows.Length != entries.Count) return false;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var old = rows[i];
+            var current = entries[entries.Count - 1 - i];
+            if (old.Operation.Id != current.Operation.Id || old.Cancellation?.Id != current.Cancellation?.Id ||
+                old.IsDuplicate != current.IsDuplicate || old.Delta != current.Delta ||
+                old.BalanceAfter != current.BalanceAfter) return false;
+        }
+        return true;
     }
 
     private void RefreshInvoices()

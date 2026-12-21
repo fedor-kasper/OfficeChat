@@ -9,6 +9,19 @@
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
         <local:NotNullToVisibilityConverter x:Key="NotNullToVisibility" />
         <local:ContactInitials x:Key="Initials"/>
+        <Style x:Key="PeerVersion" TargetType="TextBlock">
+            <Setter Property="Text" Value="{Binding VersionText}" />
+            <Setter Property="Margin" Value="6,0,0,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{DynamicResource Soft}" />
+            <Setter Property="ToolTip" Value="Версия OfficeChat у собеседника в локальной сети" />
+            <Style.Triggers>
+                <Trigger Property="Text" Value="">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Background" Value="{DynamicResource Raised}"/>
             <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
@@ -439,6 +452,7 @@
                                     <TextBlock DockPanel.Dock="Right" Text="📌" FontSize="11" Margin="4,0,0,0"
                                                FontFamily="Segoe UI Emoji" VerticalAlignment="Center" ToolTip="Закреплено"
                                                Visibility="{Binding IsPinned, Converter={StaticResource BoolToVisibility}}" />
+                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource PeerVersion}" />
                                     <TextBlock x:Name="TitleText" Text="{Binding Title}" FontSize="14"
                                                TextTrimming="CharacterEllipsis" />
                                 </DockPanel>
@@ -500,8 +514,11 @@
                                 Visibility="{Binding CanManageGroup, Converter={StaticResource BoolToVisibility}}" />
                     </StackPanel>
                     <StackPanel>
-                        <TextBlock x:Name="ChatTitleText" FontSize="19" FontWeight="SemiBold"
-                                   TextTrimming="CharacterEllipsis" />
+                        <DockPanel HorizontalAlignment="Left">
+                            <TextBlock DockPanel.Dock="Right" Style="{StaticResource PeerVersion}" />
+                            <TextBlock x:Name="ChatTitleText" FontSize="19" FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
                         <TextBlock x:Name="ChatStatusText" FontSize="11" TextWrapping="Wrap"
                                    Foreground="{DynamicResource Soft}" />
                     </StackPanel>

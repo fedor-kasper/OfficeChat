@@ -80,7 +80,12 @@ public sealed class Peer : INotifyPropertyChanged
     public bool HasAccount { get; set; }
 
     /// <summary>Версия OfficeChat у собеседника (пусто — старая версия, которая её не сообщает).</summary>
-    public string AppVersion { get; set; } = "";
+    public string AppVersion
+    {
+        get => _appVersion;
+        set => Set(ref _appVersion, value);
+    }
+    private string _appVersion = "";
 
     /// <summary>Для какой системы его сборка: «win-x64», «linux-x64».</summary>
     public string Platform { get; set; } = "";
