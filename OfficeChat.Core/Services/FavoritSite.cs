@@ -15,6 +15,9 @@ public static class SupplierSites
         FavoritSite.Id => "Фаворит (наличные)",
         AutorusSite.Id => "Авторусь",
         AbsReport.Id => "АБС Авто",
+        SupplierInvoices.Trinity => "Тринити Партс",
+        SupplierInvoices.StParts => "STparts",
+        SupplierInvoices.EuroAuto => "ЕвроАвто",
         _ => "Неизвестный сайт",
     };
 

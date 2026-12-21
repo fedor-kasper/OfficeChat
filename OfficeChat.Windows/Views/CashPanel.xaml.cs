@@ -108,9 +108,9 @@ public partial class CashPanel : UserControl
         SiteBox.Visibility = s.Link != null ? Visibility.Visible : Visibility.Collapsed;
         if (s.Link is { } link)
         {
-            BrowserLogin.Visibility = link.Name is AbsReport.Id or AutorusSite.Id ? Visibility.Visible : Visibility.Collapsed;
+            BrowserLogin.Visibility = SupplierInvoices.BrowserOnly(link.Name) || link.Name == AutorusSite.Id ? Visibility.Visible : Visibility.Collapsed;
             SiteTitle.Text = !s.SiteLoaded ? "Ждём данные сайта"
-                : s.PendingOrders.Count > 0 ? $"К сверке · {s.PendingOrders.Count} на {Money.Format(s.PendingOrders.Sum(o => o.Sum))}"
+                : s.PendingOrders.Count > 0 ? $"К оплате · {s.PendingOrders.Count} на {Money.Format(s.PendingOrders.Sum(o => o.ToPay))}"
                 : "Нет заказов к оплате";
             ForumOrdersBox.Visibility = link.Name == ForumAutoSite.Id && s.SiteLoaded ? Visibility.Visible : Visibility.Collapsed;
             var ready = s.ActiveForumOrders.Where(o => o.ForumStatus == 90).ToList();
@@ -121,7 +121,7 @@ public partial class CashPanel : UserControl
             SiteBalanceText.Text = s.SiteBalance is long value
                 ? Money.FormatSigned(value) + (s.SiteBalanceStale ? " (старый)" : "") : "—";
             SiteBalanceText.ToolTip = s.SiteBalanceText;
-            if (link.Name == ForumAutoSite.Id && s.SiteBalance != null)
+            if (link.Name is ForumAutoSite.Id or SupplierInvoices.EuroAuto && s.SiteBalance != null)
                 SiteStatusText.Text += " · " + s.SiteBalanceSource;
             LocalBalanceText.Text = Money.FormatSigned(s.Balance);
             var difference = s.SiteBalanceStale ? null : s.SiteBalance - s.Balance;
@@ -183,7 +183,7 @@ public partial class CashPanel : UserControl
         _invoice = invoice;
         DueBox.IsReadOnly = invoice != null;
         DueBox.Text = invoice == null ? "" : Money.FormatInput(invoice.Sum);
-        PaidBox.Text = PaymentBox.SelectedIndex == 1 ? DueBox.Text : "";
+        PaidBox.Text = PaymentBox.SelectedIndex == 1 && invoice != null ? Money.FormatInput(invoice.ToPay) : "";
     }
 
     private void FocusAmount() => Dispatcher.BeginInvoke(() => (_kind != CashKind.Delivery ? AmountBox : _invoice == null ? DueBox : PaidBox).Focus(),
@@ -224,7 +224,8 @@ public partial class CashPanel : UserControl
         if (PaymentBox.SelectedIndex == 1) return;
         if ((sender as Button)?.Tag is not string tag || !long.TryParse(tag, out var step)) return;
         if (Money.Parse(DueBox.Text) is not { } due) return;
-        PaidBox.Text = Money.FormatInput((due + step - 1) / step * step);
+        var amount = _invoice?.ToPay ?? due;
+        PaidBox.Text = Money.FormatInput((amount + step - 1) / step * step);
         PaidBox.Focus();
     }
 
@@ -305,7 +306,7 @@ public partial class CashPanel : UserControl
         if (RoundingPanel == null || PaymentBox == null) return;
         RoundingPanel.Visibility = PaymentBox.SelectedIndex == 1 ? Visibility.Collapsed : Visibility.Visible;
         if (PaymentBox.SelectedIndex == 1 && Money.Parse(DueBox.Text) is { } due)
-            PaidBox.Text = Money.FormatInput(due);
+            PaidBox.Text = Money.FormatInput(_invoice?.ToPay ?? due);
     }
 
     // ---- Заказы с сайта ----
@@ -340,7 +341,7 @@ public partial class CashPanel : UserControl
     {
         if (sender is ComboBox { SelectedIndex: 1, DataContext: ExternalOrder order } &&
             OrderInputs(sender).Box is { } box)
-            box.Text = Money.FormatInput(order.Sum);
+            box.Text = Money.FormatInput(order.ToPay);
     }
 
     /// <summary>Записать оплату заказа с сайта: по накладной — сумма заказа, выдано — что ввели в карточке.</summary>
@@ -442,9 +443,9 @@ public partial class CashPanel : UserControl
         {
             if (result.StartBalance is { } balance)
                 _cash.SetBalance(_supplier, balance, $"Начальный баланс на {result.Since:dd.MM.yyyy} (подключение сайта)");
-            var password = result.SiteId == AbsReport.Id ? "" : result.Password.Length > 0 ? result.Password : _cash.PasswordOf(_supplier) ?? "";
+            var password = SupplierInvoices.BrowserOnly(result.SiteId) ? "" : result.Password.Length > 0 ? result.Password : _cash.PasswordOf(_supplier) ?? "";
             _cash.Link(_supplier, result.Login, password, result.Since, result.SiteId, result.ForumLogin, result.ForumPassword);
-            if (result.SiteId == AbsReport.Id) BrowserLogin_Click(sender, e);
+            if (SupplierInvoices.BrowserOnly(result.SiteId)) BrowserLogin_Click(sender, e);
         }
         Refresh();
     }

@@ -14,14 +14,18 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
 {
     private readonly string _profile = Path.Combine(SettingsService.DataFolder, "SupplierBrowser", link.Id.ToString("N"));
     private string EnabledFile => Path.Combine(_profile, "enabled");
-    private bool Abs => link.Name == AbsReport.Id;
-    private Uri Target => new(Abs ? "https://abstd.ru/profile2-calculation" : "https://www.autorus.ru/account/orders");
+    private Uri Target { get; } = link.Name switch
+    {
+        AbsReport.Id => new("https://abstd.ru/profile2-calculation"),
+        AutorusSite.Id => new("https://www.autorus.ru/account/orders"),
+        _ => InvoiceReader.Target(link.Name)
+    };
 
     public static ISupplierSite? Resolve(CashOperation link)
     {
-        if (link.Name is not (AbsReport.Id or AutorusSite.Id)) return null;
+        if (!SupplierInvoices.BrowserOnly(link.Name) && link.Name != AutorusSite.Id) return null;
         var site = new SupplierBrowser(link);
-        return site.Abs || File.Exists(site.EnabledFile) ? site : null;
+        return SupplierInvoices.BrowserOnly(link.Name) || File.Exists(site.EnabledFile) ? site : null;
     }
 
     private WebView2 CreateView() => new()
@@ -55,8 +59,12 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
         DockPanel.SetDock(bar, Dock.Top);
         panel.Children.Add(bar);
         panel.Children.Add(view);
-        bar.Children.Add(new TextBlock { Text = Abs ? $"Войдите и выберите договор {link.Login}." :
-            $"Войдите в аккаунт {link.Login} и откройте заказы.", VerticalAlignment = VerticalAlignment.Center });
+        bar.Children.Add(new TextBlock { Text = link.Name switch
+        {
+            AbsReport.Id => $"Войдите и выберите договор {link.Login}.",
+            AutorusSite.Id => $"Войдите в аккаунт {link.Login} и откройте заказы.",
+            _ => $"Войдите в кабинет «{SupplierSites.Title(link.Name)}» и проверьте аккаунт."
+        }, VerticalAlignment = VerticalAlignment.Center });
         var enable = new Button { Content = "Загружать через этот браузер", IsEnabled = false, Margin = new Thickness(10,0,10,0) };
         bar.Children.Add(enable);
         enable.Click += (_, _) =>
@@ -68,7 +76,7 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { MessageBox.Show(window, ex.Message); }
         };
-        var disable = new Button { Content = Abs ? "Остановить загрузку" : "Вернуть обычную загрузку" };
+        var disable = new Button { Content = SupplierInvoices.BrowserOnly(link.Name) ? "Остановить загрузку" : "Вернуть обычную загрузку" };
         bar.Children.Add(disable);
         disable.Click += (_, _) =>
         {
@@ -102,12 +110,20 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
             host.Show();
             debug?.Line($"Браузер: {Target.Host}");
             await Initialize(view, token);
+            var reader = new InvoiceReader(view, debug, token);
             for (int attempt = 0; attempt < 60; attempt++)
             {
                 await Task.Delay(400, token);
-                if (!Trusted(view.CoreWebView2.Source) || view.Source.AbsolutePath.TrimEnd('/') != Target.AbsolutePath) continue;
-                if (await view.ExecuteScriptAsync("document.readyState === 'complete'").WaitAsync(token) != "true") continue;
-                if (!Abs) return await ReadAutorus(view, since, token, debug);
+                if (!Trusted(view.CoreWebView2.Source) || view.Source.AbsolutePath.TrimEnd('/') != Target.AbsolutePath.TrimEnd('/')) continue;
+                if (await view.ExecuteScriptAsync("document.readyState !== 'loading'").WaitAsync(token) != "true") continue;
+                if (link.Name == AutorusSite.Id) return await ReadAutorus(view, since, token, debug);
+                if (SupplierInvoices.IsInvoiceSite(link.Name))
+                {
+                    var invoices = await reader.ReadAsync(link.Name, since);
+                    if (invoices == null) continue;
+                    if (!File.Exists(EnabledFile)) throw new SiteException("Загрузка остановлена");
+                    return invoices;
+                }
                 var json = await view.ExecuteScriptAsync("""
                     (() => {
                       const table = document.querySelector('#tbl-calc');
@@ -128,6 +144,9 @@ internal sealed class SupplierBrowser(CashOperation link) : ISupplierSite
                 if (!File.Exists(EnabledFile)) throw new SiteException("Загрузка остановлена");
                 return data;
             }
+            debug?.Line(Trusted(view.CoreWebView2.Source) && view.Source.AbsolutePath == Target.AbsolutePath
+                ? "Открыт раздел отчёта, но таблица или обязательные колонки не найдены."
+                : "Сайт перенаправил браузер на другую страницу.");
             throw new SiteException("Не найден отчёт. Нажмите «Войти» и проверьте авторизацию.");
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested)

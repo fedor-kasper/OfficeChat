@@ -107,7 +107,7 @@
                                                            Foreground="{DynamicResource Warn}" Margin="0,0,8,0" />
                                                 <TextBlock Text="{Binding DateText}" FontSize="12" Foreground="{DynamicResource Soft}" Margin="0,0,8,0"
                                                            VerticalAlignment="Center" />
-                                                <TextBlock Text="{Binding Status}" FontSize="12" Foreground="{DynamicResource Soft}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding StatusText}" FontSize="12" Foreground="{DynamicResource Soft}" VerticalAlignment="Center" />
                                             </WrapPanel>
                                         </DockPanel>
                                         <WrapPanel Margin="0,6,0,0">

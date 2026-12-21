@@ -36,8 +36,8 @@ public partial class ShipmentWindow : Window, IStackedPopup
             ? "Напоминание · оплата не внесена"
             : "Подготовьте деньги за товар";
         Orders.Text = string.Join(Environment.NewLine, pending.Select(o =>
-            $"№{o.Number} · {o.Status} · {o.SumText}" + (_orders[o.External] ? " · прошло 50 мин" : "")));
-        Total.Text = Money.Format(pending.Sum(o => o.Sum));
+            $"№{o.Number} · {o.SumText} · {o.StatusText}" + (_orders[o.External] ? " · прошло 50 мин" : "")));
+        Total.Text = Money.Format(pending.Sum(o => o.ToPay));
     }
 
     public void FadeOutAndClose()

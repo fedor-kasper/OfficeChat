@@ -310,7 +310,10 @@ public sealed class CashEntry
 public sealed record ExternalOrder(string Number, DateTime Date, string Status, long Sum)
 {
     public int? ForumStatus { get; init; }
-    public string Summary => $"№{Number} · {DateText} · {Status} · {SumText}";
+    public long? Remaining { get; init; }
+    public long ToPay => Remaining ?? Sum;
+    public string StatusText => Remaining is long rest ? $"{Status} · осталось {Money.Format(rest)}" : Status;
+    public string Summary => $"№{Number} · {DateText} · {StatusText} · {SumText}";
     public string? ExternalKey { get; init; }
     public string External => ExternalKey ?? "forum:order:" + Number;
     public string DateText => Date.ToString("dd.MM.yyyy HH:mm");

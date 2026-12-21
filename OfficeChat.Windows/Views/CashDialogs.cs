@@ -87,24 +87,46 @@ public static class CashDialogs
         TextBlock Label(string text) => new() { Text = text, FontSize = 12, Margin = new Thickness(0, 10, 0, 3) };
         TextBlock Hint(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = Muted };
         Thickness pad = new(4, 3, 4, 3);
-        var siteBox = new ComboBox { SelectedIndex = siteId == FavoritSite.Id ? 1 : 0, Padding = pad };
+        var siteBox = new ComboBox { Padding = pad };
         siteBox.Items.Add(new ComboBoxItem { Content = ForumAutoSite.Title, Tag = ForumAutoSite.Id });
         siteBox.Items.Add(new ComboBoxItem { Content = "Фаворит — наличный договор (lk.favorit-parts.ru)", Tag = FavoritSite.Id });
         siteBox.Items.Add(new ComboBoxItem { Content = "Авторусь (autorus.ru)", Tag = AutorusSite.Id });
         siteBox.Items.Add(new ComboBoxItem { Content = "АБС Авто — взаиморасчёты (abstd.ru)", Tag = AbsReport.Id });
-        siteBox.SelectedIndex = siteId == AbsReport.Id ? 3 : siteId == AutorusSite.Id ? 2 : siteId == FavoritSite.Id ? 1 : 0;
+        siteBox.Items.Add(new ComboBoxItem { Content = "Тринити Партс — баланс (trinity-parts.ru)", Tag = SupplierInvoices.Trinity });
+        siteBox.Items.Add(new ComboBoxItem { Content = "STparts — отгрузки (stparts.ru)", Tag = SupplierInvoices.StParts });
+        siteBox.Items.Add(new ComboBoxItem { Content = "ЕвроАвто — накладные (opt.euroauto.ru)", Tag = SupplierInvoices.EuroAuto });
+        siteBox.SelectedItem = siteBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == siteId) ?? siteBox.Items[0];
         string SelectedSite() => (string)((ComboBoxItem)siteBox.SelectedItem).Tag;
         var loginBox = new TextBox { Text = login, MaxLength = 100, Padding = pad };
-        var loginLabel = Label(siteId == AutorusSite.Id ? "Телефон или почта Авторуси" : "Логин");
+        var loginLabel = Label("Логин");
+        loginLabel.TextWrapping = TextWrapping.Wrap;
+        var siteHint = Hint("");
+        var balanceHint = Hint("");
         var passwordBox = new PasswordBox { MaxLength = 200, Padding = pad };
         var passwordLabel = Label(linked ? "Пароль (оставьте пустым, чтобы не менять)" : "Пароль");
         var passwordHint = Hint("Пароль хранится в журнале кассы зашифрованным кодом кассы — им пользуются все компьютеры этой кассы.");
         void SetFields()
         {
-            var abs = SelectedSite() == AbsReport.Id;
-            loginLabel.Text = abs ? "Номер договора до знака | в шапке АБС. После сохранения войдите на сайте на каждом ПК."
+            var id = SelectedSite();
+            siteHint.Text = id switch
+            {
+                SupplierInvoices.Trinity => "Баланс → Расход по реализациям. Оплаты и возвраты пропускаются.",
+                SupplierInvoices.StParts => "Финансовая информация → Отгрузки. Сумма накладной и остаток к оплате показываются отдельно.",
+                SupplierInvoices.EuroAuto => "Новые и б/у запчасти. Неоплаченные накладные сверяются с печатными формами.",
+                AbsReport.Id => "Взаиморасчёты → Расход по реализациям выбранного договора.",
+                FavoritSite.Id => "Только наличный договор б/н. Оплаты сайта показываются для сверки.",
+                AutorusSite.Id => "Введите телефон или почту и пароль от сайта. Загрузка до десяти полученных заказов подряд.",
+                _ => "Архив и баланс на сайте. Можно дополнительно сверять статусы через API."
+            };
+            if (SupplierInvoices.BrowserOnly(id))
+                siteHint.Text += " После сохранения войдите на сайте на каждом компьютере кассы. Пароль остаётся в браузере.";
+            loginBox.Visibility = loginLabel.Visibility = SupplierInvoices.IsInvoiceSite(id) ? Visibility.Collapsed : Visibility.Visible;
+            loginLabel.Text = id == AbsReport.Id ? "Номер договора до знака | в шапке АБС"
                 : SelectedSite() == AutorusSite.Id ? "Телефон или почта Авторуси" : "Логин";
-            passwordLabel.Visibility = passwordBox.Visibility = passwordHint.Visibility = abs ? Visibility.Collapsed : Visibility.Visible;
+            passwordLabel.Visibility = passwordBox.Visibility = passwordHint.Visibility = SupplierInvoices.BrowserOnly(id) ? Visibility.Collapsed : Visibility.Visible;
+            balanceHint.Text = "Укажите долг положительным числом с галочкой выше. Без галочки плюс означает, что поставщик должен нам. " +
+                (SupplierInvoices.BrowserOnly(id) ? "Для этих накладных возвраты вносятся вручную."
+                 : "Возвраты с выбранной даты прибавятся к балансу.");
         }
         SetFields();
         siteBox.SelectionChanged += (_, _) =>
@@ -137,7 +159,7 @@ public static class CashDialogs
         // «Сохранить» закрывает окно, только если всё введено верно.
         var (buttons, _) = Buttons("Сохранить", window, () =>
         {
-            var name = loginBox.Text.Trim();
+            var name = SupplierInvoices.IsInvoiceSite(SelectedSite()) ? SelectedSite() : loginBox.Text.Trim();
             if (SelectedSite() == AutorusSite.Id)
             {
                 try { name = AutorusSite.NormalizeLogin(name); }
@@ -150,7 +172,7 @@ public static class CashDialogs
             else if (name.Length == 0) error.Text = "Введите логин";
             else if (SelectedSite() == ForumAutoSite.Id && apiLogin.Text.Trim().Length > 0 &&
                      apiLogin.Text.Trim() != forumLogin && apiPassword.Password.Length == 0) error.Text = "Введите пароль API Форума";
-            else if (SelectedSite() != AbsReport.Id && (!linked || SelectedSite() != siteId) && passwordBox.Password.Length == 0) error.Text = "Введите пароль выбранного сайта";
+            else if (!SupplierInvoices.BrowserOnly(SelectedSite()) && (!linked || SelectedSite() != siteId) && passwordBox.Password.Length == 0) error.Text = "Введите пароль выбранного сайта";
             else if (!DateTime.TryParseExact(sinceBox.Text.Trim(), "dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture,
                          System.Globalization.DateTimeStyles.None, out var date))
                 error.Text = "Дата — в виде 20.11.2026";
@@ -182,18 +204,14 @@ public static class CashDialogs
             Children =
             {
                 Label("Сайт поставщика"), siteBox,
-                Hint("Для каждого сайта создайте отдельного поставщика. Отгрузки ждут ввода оплаты, возвраты пополняют баланс. " +
-                     "У Фаворита учитывается только наличный договор б/н; оплаты сайта показываются для сверки. " +
-                     "Авторусь: заказы до десяти подряд полученных; способ оплаты выбирается при записи."),
+                siteHint,
                 loginLabel, loginBox,
-                Hint("Авторусь: можно ввести телефон с +7, скобками и пробелами или почту. Ниже — пароль от сайта, не код из СМС."),
                 passwordLabel, passwordBox,
                 apiBox,
                 passwordHint,
-                Label("Учитывать заказы и возвраты с даты"), sinceBox,
+                Label("Начало учёта документов"), sinceBox,
                 Label("Начальный баланс, ₽ (необязательно)"), balanceBox, isDebt, currentBalance,
-                Hint("Укажите долг положительным числом с галочкой выше. Без галочки плюс означает, что поставщик должен нам. " +
-                     "Если сумма не на сейчас — укажите баланс на начало выбранной даты. Возвраты начиная с неё прибавятся к балансу."),
+                balanceHint,
                 error,
                 buttons,
             },
@@ -204,7 +222,8 @@ public static class CashDialogs
         window.MaxHeight = SystemParameters.WorkArea.Height;
         window.Loaded += (_, _) =>
         {
-            if (login.Length == 0) loginBox.Focus();
+            if (SupplierInvoices.BrowserOnly(SelectedSite())) sinceBox.Focus();
+            else if (login.Length == 0) loginBox.Focus();
             else passwordBox.Focus();
         };
         window.ShowDialog();

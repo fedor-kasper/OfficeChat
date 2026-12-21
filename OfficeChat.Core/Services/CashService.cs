@@ -244,7 +244,8 @@ public sealed class CashService : IDisposable
     public void Link(Supplier supplier, string login, string password, DateTime since, string siteId = ForumAutoSite.Id,
         string forumLogin = "", string forumPassword = "")
     {
-        if (login.Length > 0 && siteId != AbsReport.Id) _ = SupplierSites.Create(siteId);
+        if (login.Length > 0 && !SupplierInvoices.BrowserOnly(siteId)) _ = SupplierSites.Create(siteId);
+        if (SupplierInvoices.BrowserOnly(siteId)) password = "";
         var api = login.Length > 0 && siteId == ForumAutoSite.Id && forumLogin.Length > 0;
         var secret = api && forumPassword.Length > 0 ? ProtectSecret(forumPassword)
             : api && supplier.Link?.ForumLogin == forumLogin ? supplier.Link.ForumSecret : "";
@@ -603,8 +604,8 @@ public sealed class CashService : IDisposable
             SiteData data;
             try
             {
-                var site = _site ?? LocalSite?.Invoke(link) ?? (link.Name == AbsReport.Id
-                    ? throw new SiteException("Для загрузки АБС нужна касса Windows")
+                var site = _site ?? LocalSite?.Invoke(link) ?? (SupplierInvoices.BrowserOnly(link.Name)
+                    ? throw new SiteException($"Для загрузки {SupplierSites.Title(link.Name)} нужна касса Windows")
                     : SupplierSites.Create(link.Name));
                 data = await site.FetchAsync(link.Login, password, start, cancel, debug);
             }
@@ -662,7 +663,9 @@ public sealed class CashService : IDisposable
             Rebuild();
             ObserveShipments(supplier, DateTimeOffset.UtcNow);
             var since = link.Since?.Date ?? DateTime.Today;
-            supplier.SiteStatus = $"Сайт: обновлено в {DateTime.Now:HH:mm} — заказов с {since:dd.MM}: {Math.Max(data.Orders.Count, data.ForumOrders.Count)}, " +
+            supplier.SiteStatus = SupplierInvoices.BrowserOnly(link.Name)
+                ? $"Обновлено в {DateTime.Now:HH:mm} · накладных в отчёте с {since:dd.MM}: {data.Orders.Count}"
+                : $"Сайт: обновлено в {DateTime.Now:HH:mm} — заказов с {since:dd.MM}: {Math.Max(data.Orders.Count, data.ForumOrders.Count)}, " +
                                   $"возвратов на баланс: {data.Returns.Count(IsCreditedReturn)}" +
                                   (added > 0 ? $" (новых: {added})" : "") + (warning.Length > 0 ? " · " + warning : "");
             Log.Info($"Касса: сайт {link.Login} — заказов {data.Orders.Count}, возвратов {data.Returns.Count}, новых возвратов {added}");
