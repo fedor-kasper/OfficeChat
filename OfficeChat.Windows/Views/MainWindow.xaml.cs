@@ -133,7 +133,7 @@ public partial class MainWindow : Window
         _reminders.Start();
         UpdateRemindersButton();
 
-        _cash = new CashService(settings);
+        _cash = new CashService(settings) { LocalSite = SupplierBrowser.Resolve };
         CashView.Attach(_cash);
         CashView.Closed += ShowReminders;
         _cash.Changed += UpdateCashSidebar;

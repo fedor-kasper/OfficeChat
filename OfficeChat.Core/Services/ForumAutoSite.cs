@@ -67,7 +67,7 @@ public sealed class SiteDebug
 
     public SiteDebug(string site = ForumAutoSite.Id)
     {
-        _prefix = site switch { FavoritSite.Id => "favorit", AutorusSite.Id => "autorus", _ => "forum" };
+        _prefix = site switch { AbsReport.Id => "abstd", FavoritSite.Id => "favorit", AutorusSite.Id => "autorus", _ => "forum" };
         Line($"Отладочный отчёт OfficeChat {typeof(SiteDebug).Assembly.GetName().Version}, {DateTime.Now:dd.MM.yyyy HH:mm:ss}, " +
              $"{Environment.OSVersion}, .NET {Environment.Version}; сайт {site}");
     }

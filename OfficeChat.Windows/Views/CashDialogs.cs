@@ -91,12 +91,28 @@ public static class CashDialogs
         siteBox.Items.Add(new ComboBoxItem { Content = ForumAutoSite.Title, Tag = ForumAutoSite.Id });
         siteBox.Items.Add(new ComboBoxItem { Content = "Фаворит — наличный договор (lk.favorit-parts.ru)", Tag = FavoritSite.Id });
         siteBox.Items.Add(new ComboBoxItem { Content = "Авторусь (autorus.ru)", Tag = AutorusSite.Id });
-        siteBox.SelectedIndex = siteId == AutorusSite.Id ? 2 : siteId == FavoritSite.Id ? 1 : 0;
+        siteBox.Items.Add(new ComboBoxItem { Content = "АБС Авто — взаиморасчёты (abstd.ru)", Tag = AbsReport.Id });
+        siteBox.SelectedIndex = siteId == AbsReport.Id ? 3 : siteId == AutorusSite.Id ? 2 : siteId == FavoritSite.Id ? 1 : 0;
         string SelectedSite() => (string)((ComboBoxItem)siteBox.SelectedItem).Tag;
         var loginBox = new TextBox { Text = login, MaxLength = 100, Padding = pad };
         var loginLabel = Label(siteId == AutorusSite.Id ? "Телефон или почта Авторуси" : "Логин");
-        siteBox.SelectionChanged += (_, _) => loginLabel.Text = SelectedSite() == AutorusSite.Id ? "Телефон или почта Авторуси" : "Логин";
         var passwordBox = new PasswordBox { MaxLength = 200, Padding = pad };
+        var passwordLabel = Label(linked ? "Пароль (оставьте пустым, чтобы не менять)" : "Пароль");
+        var passwordHint = Hint("Пароль хранится в журнале кассы зашифрованным кодом кассы — им пользуются все компьютеры этой кассы.");
+        void SetFields()
+        {
+            var abs = SelectedSite() == AbsReport.Id;
+            loginLabel.Text = abs ? "Номер договора до знака | в шапке АБС. После сохранения войдите на сайте на каждом ПК."
+                : SelectedSite() == AutorusSite.Id ? "Телефон или почта Авторуси" : "Логин";
+            passwordLabel.Visibility = passwordBox.Visibility = passwordHint.Visibility = abs ? Visibility.Collapsed : Visibility.Visible;
+        }
+        SetFields();
+        siteBox.SelectionChanged += (_, _) =>
+        {
+            loginBox.Text = SelectedSite() == siteId ? login : "";
+            passwordBox.Clear();
+            SetFields();
+        };
         var apiLogin = new TextBox { Text = forumLogin, MaxLength = 100, Padding = pad };
         var apiPassword = new PasswordBox { MaxLength = 200, Padding = pad };
         var apiBox = new StackPanel
@@ -129,10 +145,12 @@ public static class CashDialogs
             }
             long? balance = null;
             error.Visibility = Visibility.Visible;
-            if (name.Length == 0) error.Text = "Введите логин";
+            if (SelectedSite() == AbsReport.Id && (name.Length == 0 || !name.All(char.IsAsciiDigit)))
+                error.Text = "Введите номер договора АБС цифрами, включая начальные нули";
+            else if (name.Length == 0) error.Text = "Введите логин";
             else if (SelectedSite() == ForumAutoSite.Id && apiLogin.Text.Trim().Length > 0 &&
                      apiLogin.Text.Trim() != forumLogin && apiPassword.Password.Length == 0) error.Text = "Введите пароль API Форума";
-            else if ((!linked || SelectedSite() != siteId) && passwordBox.Password.Length == 0) error.Text = "Введите пароль выбранного сайта";
+            else if (SelectedSite() != AbsReport.Id && (!linked || SelectedSite() != siteId) && passwordBox.Password.Length == 0) error.Text = "Введите пароль выбранного сайта";
             else if (!DateTime.TryParseExact(sinceBox.Text.Trim(), "dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture,
                          System.Globalization.DateTimeStyles.None, out var date))
                 error.Text = "Дата — в виде 20.11.2026";
@@ -169,9 +187,9 @@ public static class CashDialogs
                      "Авторусь: заказы до десяти подряд полученных; способ оплаты выбирается при записи."),
                 loginLabel, loginBox,
                 Hint("Авторусь: можно ввести телефон с +7, скобками и пробелами или почту. Ниже — пароль от сайта, не код из СМС."),
-                Label(linked ? "Пароль (оставьте пустым, чтобы не менять)" : "Пароль"), passwordBox,
+                passwordLabel, passwordBox,
                 apiBox,
-                Hint("Пароль хранится в журнале кассы зашифрованным кодом кассы — им пользуются все компьютеры этой кассы."),
+                passwordHint,
                 Label("Учитывать заказы и возвраты с даты"), sinceBox,
                 Label("Начальный баланс, ₽ (необязательно)"), balanceBox, isDebt, currentBalance,
                 Hint("Укажите долг положительным числом с галочкой выше. Без галочки плюс означает, что поставщик должен нам. " +

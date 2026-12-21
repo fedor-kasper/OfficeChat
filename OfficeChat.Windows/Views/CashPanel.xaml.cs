@@ -21,6 +21,9 @@ public partial class CashPanel : UserControl
     private CashService? _cash;
     private Supplier? _supplier;
     private CashKind _kind = CashKind.Delivery;
+    private ExternalOrder[] _invoices = [];
+    private ExternalOrder? _invoice;
+    private bool _changingInvoice, _manual;
 
     public CashPanel()
     {
@@ -51,6 +54,7 @@ public partial class CashPanel : UserControl
     {
         if (_supplier != supplier)
         {
+            _invoices = [];
             ClearForm();
             _pending.Clear();
             ForumOrdersBox.IsExpanded = false;
@@ -80,7 +84,7 @@ public partial class CashPanel : UserControl
         var enabled = ManualToggle.IsChecked == true;
         _cash.SetManualEntry(_supplier, enabled);
         ManualForm.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-        if (enabled) FocusAmount();
+        if (enabled) { RefreshInvoices(); FocusAmount(); }
     }
 
     public Supplier? Current => _supplier;
@@ -104,6 +108,7 @@ public partial class CashPanel : UserControl
         SiteBox.Visibility = s.Link != null ? Visibility.Visible : Visibility.Collapsed;
         if (s.Link is { } link)
         {
+            BrowserLogin.Visibility = link.Name is AbsReport.Id or AutorusSite.Id ? Visibility.Visible : Visibility.Collapsed;
             SiteTitle.Text = !s.SiteLoaded ? "Ждём данные сайта"
                 : s.PendingOrders.Count > 0 ? $"К сверке · {s.PendingOrders.Count} на {Money.Format(s.PendingOrders.Sum(o => o.Sum))}"
                 : "Нет заказов к оплате";
@@ -136,12 +141,52 @@ public partial class CashPanel : UserControl
             }
         }
 
+        RefreshInvoices();
         History.ItemsSource = s.Entries.AsEnumerable().Reverse().ToList();
         EmptyText.Visibility = s.Entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdatePreview();
     }
 
-    private void FocusAmount() => Dispatcher.BeginInvoke(() => (_kind == CashKind.Delivery ? DueBox : AmountBox).Focus(),
+    private void RefreshInvoices()
+    {
+        var choices = _supplier?.PendingOrders.Where(CashService.IsShipment).ToArray() ?? [];
+        InvoiceChoice.Visibility = choices.Length > 0 && _kind == CashKind.Delivery ? Visibility.Visible : Visibility.Collapsed;
+        if (_invoice != null && !choices.Contains(_invoice))
+        {
+            // A second till settled the invoice or the amount changed. Never reuse its payment.
+            SetInvoice(null);
+            _manual = true;
+        }
+        if (!_manual && _invoice == null && choices.Length == 1 && _kind == CashKind.Delivery &&
+            DueBox.Text.Length == 0 && PaidBox.Text.Length == 0 && CommentBox.Text.Length == 0)
+            SetInvoice(choices[0]);
+        _changingInvoice = true;
+        if (!_invoices.SequenceEqual(choices) || InvoiceChoice.ItemsSource == null)
+        {
+            _invoices = choices;
+            InvoiceChoice.ItemsSource = new[] { "Ввести другую накладную вручную" }.Concat(choices.Select(o => o.Summary)).ToArray();
+        }
+        InvoiceChoice.SelectedIndex = _invoice == null ? 0 : Array.IndexOf(choices, _invoice) + 1;
+        _changingInvoice = false;
+    }
+
+    private void InvoiceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_changingInvoice || InvoiceChoice.SelectedIndex < 0) return;
+        _manual = InvoiceChoice.SelectedIndex == 0;
+        SetInvoice(_manual ? null : _invoices[InvoiceChoice.SelectedIndex - 1]);
+        FocusAmount();
+    }
+
+    private void SetInvoice(ExternalOrder? invoice)
+    {
+        _invoice = invoice;
+        DueBox.IsReadOnly = invoice != null;
+        DueBox.Text = invoice == null ? "" : Money.FormatInput(invoice.Sum);
+        PaidBox.Text = PaymentBox.SelectedIndex == 1 ? DueBox.Text : "";
+    }
+
+    private void FocusAmount() => Dispatcher.BeginInvoke(() => (_kind != CashKind.Delivery ? AmountBox : _invoice == null ? DueBox : PaidBox).Focus(),
         System.Windows.Threading.DispatcherPriority.Input);
 
     // ---- Вид записи ----
@@ -160,6 +205,7 @@ public partial class CashPanel : UserControl
             tab.FontWeight = kind == tabKind ? FontWeights.SemiBold : FontWeights.Normal;
         }
         DeliveryFields.Visibility = kind == CashKind.Delivery ? Visibility.Visible : Visibility.Collapsed;
+        RefreshInvoices();
         AmountFields.Visibility = kind != CashKind.Delivery ? Visibility.Visible : Visibility.Collapsed;
         AmountLabel.Text = kind == CashKind.Return ? "Возврат на сумму, ₽" : "Сумма, ₽";
         TabHint.Text = kind switch
@@ -225,7 +271,13 @@ public partial class CashPanel : UserControl
         switch (_kind)
         {
             case CashKind.Delivery:
+                if (_invoice != null)
+                {
+                    if (!_supplier.PendingOrders.Contains(_invoice)) { Refresh(); return; }
+                    comment = $"№{_invoice.Number} от {_invoice.DateText} {comment}".TrimEnd();
+                }
                 _cash.RecordDelivery(_supplier, Money.Parse(DueBox.Text)!.Value, Money.Parse(PaidBox.Text)!.Value, comment,
+                    external: _invoice?.External ?? "",
                     paymentMethod: PaymentBox.SelectedIndex == 1 ? CashPaymentMethod.Card : CashPaymentMethod.Cash);
                 break;
             case CashKind.Return:
@@ -242,6 +294,8 @@ public partial class CashPanel : UserControl
 
     private void ClearForm()
     {
+        _manual = false;
+        SetInvoice(null);
         DueBox.Text = PaidBox.Text = AmountBox.Text = CommentBox.Text = "";
         PaymentBox.SelectedIndex = 0;
     }
@@ -367,6 +421,12 @@ public partial class CashPanel : UserControl
         FileActions.ShowInFolder(new ChatMessage { Id = Guid.NewGuid(), IsOutgoing = false, Text = "", Timestamp = DateTime.Now, FilePath = path }, owner);
     }
 
+    private async void BrowserLogin_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cash == null || _supplier?.Link is not { } link) return;
+        if (new SupplierBrowser(link).Connect(Window.GetWindow(this))) await _cash.RefreshSitesAsync();
+    }
+
     private void Site_Click(object sender, RoutedEventArgs e)
     {
         if (_cash == null || _supplier == null) return;
@@ -382,8 +442,9 @@ public partial class CashPanel : UserControl
         {
             if (result.StartBalance is { } balance)
                 _cash.SetBalance(_supplier, balance, $"Начальный баланс на {result.Since:dd.MM.yyyy} (подключение сайта)");
-            var password = result.Password.Length > 0 ? result.Password : _cash.PasswordOf(_supplier) ?? "";
+            var password = result.SiteId == AbsReport.Id ? "" : result.Password.Length > 0 ? result.Password : _cash.PasswordOf(_supplier) ?? "";
             _cash.Link(_supplier, result.Login, password, result.Since, result.SiteId, result.ForumLogin, result.ForumPassword);
+            if (result.SiteId == AbsReport.Id) BrowserLogin_Click(sender, e);
         }
         Refresh();
     }

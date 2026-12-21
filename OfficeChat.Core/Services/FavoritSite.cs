@@ -14,6 +14,7 @@ public static class SupplierSites
         ForumAutoSite.Id => "Форум-Авто",
         FavoritSite.Id => "Фаворит (наличные)",
         AutorusSite.Id => "Авторусь",
+        AbsReport.Id => "АБС Авто",
         _ => "Неизвестный сайт",
     };
 

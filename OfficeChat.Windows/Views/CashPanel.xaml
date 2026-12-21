@@ -51,6 +51,8 @@
                     <Button x:Name="DebugSiteButton" DockPanel.Dock="Right" Content="🐞 Отладка" Padding="8,2" FontSize="12"
                             Margin="0,0,6,0" Click="DebugSite_Click"
                             ToolTip="Сходить на сайт и сохранить всё, что пришло, в файл для разработчика (пароль туда не попадает)" />
+                    <Button x:Name="BrowserLogin" DockPanel.Dock="Right" Content="Войти" Padding="8,2" FontSize="12"
+                            Margin="0,0,6,0" Click="BrowserLogin_Click" ToolTip="Вход и загрузка через браузер на этом компьютере" />
                     <TextBlock x:Name="SiteTitle" TextWrapping="Wrap" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </DockPanel>
                 <TextBlock x:Name="SiteStatusText" FontSize="12" Margin="0,6,0,4" TextWrapping="Wrap"
@@ -150,6 +152,8 @@
                 <TextBlock x:Name="TabHint" FontSize="12" Margin="0,8,0,8" TextWrapping="Wrap" Foreground="{DynamicResource Soft}" />
 
                 <!-- Поставка: по накладной и сколько выдали -->
+                <ComboBox x:Name="InvoiceChoice" Visibility="Collapsed" Margin="0,0,0,10"
+                          SelectionChanged="InvoiceChanged" ToolTip="Накладная для заполнения суммы"/>
                 <WrapPanel x:Name="DeliveryFields">
                     <StackPanel Margin="0,0,14,0" Width="170">
                         <TextBlock Style="{StaticResource Label}" Text="По накладной, ₽" />

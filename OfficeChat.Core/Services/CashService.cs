@@ -56,6 +56,7 @@ public sealed class CashService : IDisposable
     private UiTimer? _timer;
     private byte[]? _key;
     private readonly ISupplierSite? _site;
+    public Func<CashOperation, ISupplierSite?>? LocalSite { get; init; }
     // Заказы, взятые с сайта, по поставщикам (в журнал попадают, только когда кассир записал оплату).
     private readonly Dictionary<Guid, List<ExternalOrder>> _siteOrders = new();
     private UiTimer? _siteTimer;
@@ -243,7 +244,7 @@ public sealed class CashService : IDisposable
     public void Link(Supplier supplier, string login, string password, DateTime since, string siteId = ForumAutoSite.Id,
         string forumLogin = "", string forumPassword = "")
     {
-        if (login.Length > 0) _ = SupplierSites.Create(siteId); // неизвестный сайт не сохраняем
+        if (login.Length > 0 && siteId != AbsReport.Id) _ = SupplierSites.Create(siteId);
         var api = login.Length > 0 && siteId == ForumAutoSite.Id && forumLogin.Length > 0;
         var secret = api && forumPassword.Length > 0 ? ProtectSecret(forumPassword)
             : api && supplier.Link?.ForumLogin == forumLogin ? supplier.Link.ForumSecret : "";
@@ -602,7 +603,10 @@ public sealed class CashService : IDisposable
             SiteData data;
             try
             {
-                data = await (_site ?? SupplierSites.Create(link.Name)).FetchAsync(link.Login, password, start, cancel, debug);
+                var site = _site ?? LocalSite?.Invoke(link) ?? (link.Name == AbsReport.Id
+                    ? throw new SiteException("Для загрузки АБС нужна касса Windows")
+                    : SupplierSites.Create(link.Name));
+                data = await site.FetchAsync(link.Login, password, start, cancel, debug);
             }
             catch (Exception ex) when (useApi && !cancel.IsCancellationRequested && ex is SiteException or HttpRequestException)
             {
