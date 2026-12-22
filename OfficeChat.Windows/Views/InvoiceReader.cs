@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Web.WebView2.Wpf;
 using OfficeChat.Services;
 
@@ -59,6 +60,29 @@ internal sealed class InvoiceReader(WebView2 view, SiteDebug? debug, Cancellatio
 
             default: throw new SiteException("Неизвестный кабинет");
         }
+    }
+
+    private sealed record Report(string[] Header, string[][] Rows, string Profile, bool More);
+
+    public async Task<SiteData?> ReadAbsAsync(string login, DateTime since)
+    {
+        var json = await view.ExecuteScriptAsync("""
+            (() => {
+              const table = document.querySelector('#tbl-calc');
+              if (!table || !table.tHead || !table.innerText.includes('Итого') ||
+                  document.querySelector('#tbl-calc_processing')?.offsetWidth) return null;
+              const cells = r => Array.from(r.cells, c => c.innerText.trim());
+              return { Header: cells(table.tHead.rows[0]), Rows: Array.from(table.rows).slice(1).map(cells),
+                Profile: document.querySelector('.header-profile__profile-link')?.innerText || '',
+                More: !!document.querySelector('#tbl-calc_next:not(.disabled):not([aria-disabled=true])') };
+            })()
+            """).WaitAsync(token);
+        var report = JsonSerializer.Deserialize<Report>(json);
+        if (report == null) return null;
+        if (!Regex.IsMatch(report.Profile, @"(?<!\d)" + Regex.Escape(login) + @"\s*\|"))
+            throw new SiteException("АБС: проверьте номер договора в настройках и в окне «Войти».");
+        if (report.More) throw new SiteException("АБС: отчёт разбит на страницы. Проверьте период в кабинете.");
+        return AbsReport.Parse(report.Header, report.Rows, since, debug);
     }
 
     private async Task<T?> Read<T>(string script) =>

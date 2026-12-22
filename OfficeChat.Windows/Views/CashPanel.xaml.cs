@@ -19,21 +19,21 @@ public partial class CashPanel : UserControl
 
     private readonly System.Collections.ObjectModel.ObservableCollection<ExternalOrder> _pending = [];
     private CashService? _cash;
-    private readonly Dictionary<Guid, SupplierBrowser> _stSessions = [];
+    private readonly Dictionary<Guid, SupplierBrowser> _browserSessions = [];
     internal ISupplierSite? ResolveSite(CashOperation link)
     {
-        if (_stSessions.TryGetValue(link.Id, out var current)) return current.Enabled ? current : null;
+        if (_browserSessions.TryGetValue(link.Id, out var current)) return current.Enabled ? current : null;
         var site = SupplierBrowser.Resolve(link);
         // After a restart a background login owns the same long-lived tab as a manual login.
-        if (link.Name == SupplierInvoices.StParts && site is SupplierBrowser session)
-            _stSessions.Add(link.Id, session);
+        if (SupplierInvoices.BrowserOnly(link.Name) && site is SupplierBrowser session)
+            _browserSessions.Add(link.Id, session);
         return site;
     }
 
     internal void CloseSessions()
     {
-        foreach (var session in _stSessions.Values) session.Dispose();
-        _stSessions.Clear();
+        foreach (var session in _browserSessions.Values) session.Dispose();
+        _browserSessions.Clear();
     }
     private Supplier? _supplier;
     private CashKind _kind = CashKind.Delivery;
@@ -61,8 +61,8 @@ public partial class CashPanel : UserControl
         _cash = cash;
         cash.Changed += () =>
         {
-            foreach (var id in _stSessions.Keys.Where(id => !cash.Suppliers.Any(s => s.Link?.Id == id)).ToList())
-                if (_stSessions.Remove(id, out var session)) session.Unlink();
+            foreach (var id in _browserSessions.Keys.Where(id => !cash.Suppliers.Any(s => s.Link?.Id == id)).ToList())
+                if (_browserSessions.Remove(id, out var session)) session.Unlink();
             if (_supplier != null && IsVisible) Refresh();
         };
     }
@@ -477,10 +477,10 @@ public partial class CashPanel : UserControl
         var browser = new SupplierBrowser(link);
         if (!browser.Connect(Window.GetWindow(this))) return;
         if (supplier.Link != link || !_cash.Suppliers.Contains(supplier)) { browser.Dispose(); return; }
-        if (link.Name == SupplierInvoices.StParts)
+        if (SupplierInvoices.BrowserOnly(link.Name))
         {
-            if (_stSessions.Remove(link.Id, out var old)) old.Dispose();
-            if (browser.Connected) _stSessions.Add(link.Id, browser);
+            if (_browserSessions.Remove(link.Id, out var old)) old.Dispose();
+            if (browser.Connected) _browserSessions.Add(link.Id, browser);
             await _cash.RefreshConnectedSiteAsync(supplier);
             return;
         }
