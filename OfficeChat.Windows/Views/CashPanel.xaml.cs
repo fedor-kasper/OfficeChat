@@ -20,8 +20,15 @@ public partial class CashPanel : UserControl
     private readonly System.Collections.ObjectModel.ObservableCollection<ExternalOrder> _pending = [];
     private CashService? _cash;
     private readonly Dictionary<Guid, SupplierBrowser> _stSessions = [];
-    internal ISupplierSite? ResolveSite(CashOperation link) =>
-        _stSessions.TryGetValue(link.Id, out var session) && session.Connected ? session : SupplierBrowser.Resolve(link);
+    internal ISupplierSite? ResolveSite(CashOperation link)
+    {
+        if (_stSessions.TryGetValue(link.Id, out var current)) return current.Enabled ? current : null;
+        var site = SupplierBrowser.Resolve(link);
+        // After a restart a background login owns the same long-lived tab as a manual login.
+        if (link.Name == SupplierInvoices.StParts && site is SupplierBrowser session)
+            _stSessions.Add(link.Id, session);
+        return site;
+    }
 
     internal void CloseSessions()
     {
@@ -55,7 +62,7 @@ public partial class CashPanel : UserControl
         cash.Changed += () =>
         {
             foreach (var id in _stSessions.Keys.Where(id => !cash.Suppliers.Any(s => s.Link?.Id == id)).ToList())
-                if (_stSessions.Remove(id, out var session)) session.Dispose();
+                if (_stSessions.Remove(id, out var session)) session.Unlink();
             if (_supplier != null && IsVisible) Refresh();
         };
     }

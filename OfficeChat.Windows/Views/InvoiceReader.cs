@@ -115,7 +115,7 @@ internal sealed class InvoiceReader(WebView2 view, SiteDebug? debug, Cancellatio
 
     // Both the login screen and the finance widget can return HTTP 200 at /personal_cabinet?api.
     // Wait for the widget itself and navigate only once, even if the previous document is still visible.
-    private async Task<SiteData> ReadStAsync(DateTime since)
+    internal async Task<SiteData> ReadStAsync(DateTime since, Func<Task>? signIn = null)
     {
         StState? previous = null;
         int loginChecks = 0;
@@ -149,8 +149,12 @@ internal sealed class InvoiceReader(WebView2 view, SiteDebug? debug, Cancellatio
             }
             if (state.Login && !state.SignedIn && !state.Widget)
             {
-                if (++loginChecks >= 4)
-                    throw new SiteException("STparts показывает форму входа. Войдите в кабинет и дождитесь появления баланса.");
+                if (++loginChecks < 4) continue;
+                if (signIn == null)
+                    throw new SiteException("STparts показывает форму входа. Проверьте логин и пароль или войдите на сайте.");
+                await signIn();
+                loginChecks = 0;
+                openedCabinet = openedFinance = false;
                 continue;
             }
             loginChecks = 0;
