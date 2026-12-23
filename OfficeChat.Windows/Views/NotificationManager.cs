@@ -81,6 +81,31 @@ public sealed class NotificationManager
             window.FadeOutAndClose();
     }
 
+    private long? _lastShipmentSound;
+
+    public void ShowShipment(Window owner, CashService cash, Supplier supplier, ExternalOrder order,
+        bool repeat, Action<Supplier, string> open)
+    {
+        var existing = _windows.OfType<ShipmentWindow>().FirstOrDefault(w => w.Supplier == supplier);
+        var window = existing ?? new ShipmentWindow(owner, cash, supplier, open);
+        window.Add(order, repeat);
+        if (existing == null) AddToStack(window);
+        // Пакет новых накладных не должен звучать несколько раз подряд.
+        var now = Environment.TickCount64;
+        if (cash.Notifications.For(supplier.Id).Sound && (_lastShipmentSound == null || now - _lastShipmentSound >= 1500))
+        {
+            _lastShipmentSound = now;
+            System.Media.SystemSounds.Exclamation.Play();
+        }
+    }
+
+    public void RefreshShipments(IEnumerable<Supplier> suppliers)
+    {
+        foreach (var window in _windows.OfType<ShipmentWindow>().ToList())
+            if (suppliers.Contains(window.Supplier)) window.Refresh();
+            else window.FadeOutAndClose();
+    }
+
     private void AddToStack<T>(T window) where T : Window, IStackedPopup
     {
         window.SizeChanged += (_, _) => Layout();
@@ -130,10 +155,20 @@ public sealed class NotificationManager
     {
         var area = SystemParameters.WorkArea;
         var bottom = area.Bottom;
+        var right = area.Right;
+        double columnWidth = 0;
         foreach (var window in _windows)
         {
-            window.Left = area.Right - window.ActualWidth;
-            window.Top = bottom - window.ActualHeight;
+            // Не прячем новые уведомления за верхней границей экрана.
+            if (bottom - window.ActualHeight < area.Top && columnWidth > 0)
+            {
+                right -= columnWidth;
+                bottom = area.Bottom;
+                columnWidth = 0;
+            }
+            columnWidth = Math.Max(columnWidth, window.ActualWidth);
+            window.Left = Math.Max(area.Left, right - window.ActualWidth);
+            window.Top = Math.Max(area.Top, bottom - window.ActualHeight);
             bottom = window.Top;
         }
     }

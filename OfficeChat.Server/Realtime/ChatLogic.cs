@@ -168,6 +168,10 @@ public sealed partial class ChatLogic(ServerDb db, Hub hub, ILogger<ChatLogic> l
             if (recipient == client.AccountId) throw Bad("Нельзя написать самому себе");
             if (!db.AccountExists(recipient)) throw NotFound("Получатель не найден");
         }
+        else if (ServerProtocol.IsFavoritesId(message.GroupId!.Value) &&
+                 (message.GroupId != ServerProtocol.FavoritesId(client.AccountId) ||
+                  db.GroupMembers(message.GroupId.Value).Count != 1))
+            throw Forbidden("Избранное доступно только владельцу");
         else if (!db.IsGroupMember(message.GroupId!.Value, client.AccountId))
         {
             throw Forbidden("Вы не участник этой группы");
@@ -258,6 +262,9 @@ public sealed partial class ChatLogic(ServerDb db, Hub hub, ILogger<ChatLogic> l
         if (data.Id == Guid.Empty) throw Bad("У группы нет Id");
         var name = GroupName(data.Name);
         var members = data.MemberIds.Append(client.AccountId).Distinct().ToList();
+        if (ServerProtocol.IsFavoritesId(data.Id) &&
+            (data.Id != ServerProtocol.FavoritesId(client.AccountId) || members.Count != 1))
+            throw Forbidden("Избранное доступно только владельцу");
         if (members.Any(m => !db.AccountExists(m))) throw NotFound("Кого-то из участников нет на сервере");
         if (!db.CreateGroup(data.Id, name, client.AccountId, members))
         {
@@ -272,6 +279,7 @@ public sealed partial class ChatLogic(ServerDb db, Hub hub, ILogger<ChatLogic> l
 
     private StoredGroup MemberGroup(ClientConnection client, Guid groupId)
     {
+        if (ServerProtocol.IsFavoritesId(groupId)) throw Forbidden("Нельзя менять состав избранного");
         var group = db.FindGroup(groupId) ?? throw NotFound("Группа не найдена");
         if (!group.Members.Contains(client.AccountId)) throw Forbidden("Вы не участник этой группы");
         return group;

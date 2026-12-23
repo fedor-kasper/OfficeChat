@@ -12,7 +12,7 @@ namespace OfficeChat.Views;
 /// </summary>
 public partial class RemindersPanel : UserControl
 {
-    private static readonly Brush SelectedTabBrush = GameBoards.Frozen(0xDB, 0xEA, 0xFE);
+    private Brush SelectedTabBrush => TryFindResource("Tint") as Brush ?? Brushes.Transparent;
 
     private ReminderService? _reminders;
     private Func<IEnumerable<Contact>> _people = Array.Empty<Contact>;

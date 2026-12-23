@@ -27,7 +27,11 @@ public sealed partial class ChatService
     private void LoadGroups()
     {
         foreach (var group in _store.LoadGroups())
+        {
+            if (ServerProtocol.IsFavoritesId(group.Id) &&
+                (group.Id != ServerProtocol.FavoritesId(MyId) || group.Members.Count != 1 || !group.HasMember(MyId))) continue;
             LoadMessages(AddGroupContact(group));
+        }
     }
 
     private Contact AddGroupContact(ChatGroup group)
@@ -41,6 +45,31 @@ public sealed partial class ChatService
     }
 
     // ---- Действия пользователя ----
+
+    public Contact Favorites()
+    {
+        if (!IsServerMode) throw new InvalidOperationException("Для «Избранного» нужен вход в аккаунт");
+        var id = ServerProtocol.FavoritesId(MyId);
+        if (_groups.TryGetValue(id, out var existing)) return existing;
+        var group = new ChatGroup { Id = id, Name = "Избранное", Members = [Me] };
+        _store.SaveGroup(group);
+        var contact = AddGroupContact(group);
+        EnqueueServer(Ops.GroupCreate, new GroupCreateData(id, group.Name, [MyId]));
+        return contact;
+    }
+
+    public async Task SaveToFavoritesAsync(ChatMessage message)
+    {
+        var target = Favorites();
+        if (message.IsImage)
+        {
+            var bytes = await System.IO.File.ReadAllBytesAsync(message.ImagePath);
+            if (!_disposed) SendImage(target, bytes, message.FileName, message.Text);
+        }
+        else if (message.IsFile)
+            await SendFileAsync(target, message.FilePath, message.Text);
+        else if (message.HasText) Send(target, message.Text);
+    }
 
     /// <summary>Создаёт группу с выбранными людьми и сообщает им об этом.</summary>
     public Contact CreateGroup(string name, IEnumerable<Contact> people)
@@ -64,6 +93,7 @@ public sealed partial class ChatService
     /// <summary>Добавляет людей в группу (сделать это может любой участник).</summary>
     public void AddGroupMembers(Contact contact, IEnumerable<Contact> people)
     {
+        if (contact.IsFavorites) return;
         var group = contact.Group!;
         var added = people.Where(p => p.IsPerson && !group.HasMember(p.Peer!.Id))
             .Select(p => new GroupMember(p.Peer!.Id, p.Title)).ToList();
@@ -80,6 +110,7 @@ public sealed partial class ChatService
 
     public void RenameGroup(Contact contact, string name)
     {
+        if (contact.IsFavorites) return;
         var group = contact.Group!;
         name = CleanGroupName(name);
         if (name == group.Name) return;
@@ -94,6 +125,7 @@ public sealed partial class ChatService
     /// <summary>Выход из группы: остальные узнают об этом, у нас группа удаляется вместе с перепиской.</summary>
     public void LeaveGroup(Contact contact)
     {
+        if (contact.IsFavorites) return;
         var group = contact.Group!;
         group.Members.RemoveAll(m => m.Id == MyId);
         if (IsServerMode) EnqueueServer(Ops.GroupLeave, new GroupIdData(group.Id));
@@ -228,12 +260,12 @@ public sealed partial class ChatService
     private void MarkGroupRead(Contact contact)
     {
         var unread = contact.Messages.Where(m => !m.IsOutgoing && !m.IsRead).ToList();
+        _store.MarkIncomingRead(contact.Key, unread, group: true);
         foreach (var message in unread)
         {
             message.IsRead = true;
             // Отметку сразу кладём в очередь — флаг «отправлена» нужен только личным перепискам.
             message.ReadReceiptSent = true;
-            Save(contact, message);
         }
         if (contact.UnreadCount != 0)
         {
@@ -287,6 +319,7 @@ public sealed partial class ChatService
     /// </summary>
     private Contact? GroupForPacket(ChatPacket packet, Contact sender)
     {
+        if (ServerProtocol.IsFavoritesId(packet.GroupId)) return null;
         if (_groups.TryGetValue(packet.GroupId, out var contact))
         {
             NoteMember(contact, packet.From, sender.Title);
@@ -304,6 +337,7 @@ public sealed partial class ChatService
 
     private void OnGroupUpdate(Contact sender, ChatPacket packet)
     {
+        if (ServerProtocol.IsFavoritesId(packet.GroupId)) return;
         var who = sender.Title;
         var members = packet.GroupMembers ?? new List<GroupMember>();
         if (!_groups.TryGetValue(packet.GroupId, out var contact))
@@ -407,6 +441,11 @@ public sealed partial class ChatService
     private void UpdateGroupStatus(Contact contact)
     {
         var group = contact.Group!;
+        if (contact.IsFavorites)
+        {
+            group.StatusText = IsServerConnected ? "Ваши устройства" : "Ожидаем подключения к серверу";
+            return;
+        }
         var count = group.Members.Count;
         var online = group.Members.Count(m => m.Id != MyId && IsPeerOnline(m.Id));
         group.StatusText = $"{count} {Plural(count, "участник", "участника", "участников")} · " +

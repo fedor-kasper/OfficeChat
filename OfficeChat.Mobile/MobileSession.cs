@@ -83,6 +83,7 @@ public static class MobileSession
     public static void Stop()
     {
         if (!IsRunning) return;
+        VisibleConversation = null;
         Reminders?.Dispose();
         Games?.Dispose();
         Chat?.Dispose();

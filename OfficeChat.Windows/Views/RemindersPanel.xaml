@@ -14,12 +14,12 @@
     </UserControl.Resources>
 
     <DockPanel>
-        <Border DockPanel.Dock="Top" Padding="16,10" BorderBrush="#E2E5EA" BorderThickness="0,0,0,1">
+        <Border DockPanel.Dock="Top" Padding="16,10" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
             <DockPanel>
-                <Button DockPanel.Dock="Right" Content="＋ Новое напоминание" Padding="12,5" FontSize="13"
+                <Button DockPanel.Dock="Right" Content="＋ Новое" Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}" Padding="12,5" FontSize="13"
                         Style="{StaticResource FlatButton}" Click="New_Click" />
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="⏰ Напоминания" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"
+                    <TextBlock Text="Напоминания" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"
                                Margin="0,0,12,0" />
                     <Button x:Name="ActiveTab" Style="{StaticResource Tab}" Margin="0,0,6,0" Click="ActiveTab_Click" />
                     <Button x:Name="DoneTab" Style="{StaticResource Tab}" Click="DoneTab_Click" />
@@ -34,7 +34,7 @@
                         <DataTemplate>
                             <!-- Карточка: полоска и фон — цвет важности -->
                             <Border x:Name="Card" Margin="0,4" CornerRadius="8" BorderThickness="1"
-                                    Background="{Binding Tint, Converter={StaticResource Brush}}"
+                                    Background="{DynamicResource Card}"
                                     BorderBrush="{Binding Color, Converter={StaticResource Brush}}">
                                 <DockPanel>
                                     <Border DockPanel.Dock="Left" Width="6" CornerRadius="7,0,0,7"
@@ -62,21 +62,21 @@
                                                 <TextBlock Text="{Binding ImportanceName}" FontSize="11" Foreground="White" />
                                             </Border>
                                             <TextBlock x:Name="DueText" Text="{Binding DueText, StringFormat='⏰ {0}'}" FontSize="12"
-                                                       Margin="0,0,8,0" Foreground="#4B5563" />
-                                            <TextBlock Text="{Binding RepeatText}" FontSize="12" Foreground="#4B5563" Margin="0,0,8,0"
+                                                       Margin="0,0,8,0" Foreground="{DynamicResource Soft}" />
+                                            <TextBlock Text="{Binding RepeatText}" FontSize="12" Foreground="{DynamicResource Soft}" Margin="0,0,8,0"
                                                        Visibility="{Binding HasRepeat, Converter={StaticResource BoolToVisibility}}" />
-                                            <TextBlock Text="{Binding FromText}" FontSize="12" Foreground="#6B7280"
+                                            <TextBlock Text="{Binding FromText}" FontSize="12" Foreground="{DynamicResource Soft}"
                                                        Visibility="{Binding IsFromOther, Converter={StaticResource BoolToVisibility}}" />
                                         </WrapPanel>
                                         <TextBlock Text="{Binding ParticipantsText, StringFormat='👥 {0}'}" FontSize="12" Margin="0,3,0,0"
-                                                   Foreground="#4B5563" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource Soft}" TextWrapping="Wrap"
                                                    Visibility="{Binding HasParticipants, Converter={StaticResource BoolToVisibility}}" />
                                     </StackPanel>
                                 </DockPanel>
                             </Border>
                             <DataTemplate.Triggers>
                                 <DataTrigger Binding="{Binding IsOverdue}" Value="True">
-                                    <Setter TargetName="DueText" Property="Foreground" Value="#DC2626" />
+                                    <Setter TargetName="DueText" Property="Foreground" Value="{DynamicResource Bad}" />
                                     <Setter TargetName="DueText" Property="FontWeight" Value="SemiBold" />
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding IsDone}" Value="True">
@@ -88,7 +88,7 @@
                 </ItemsControl>
             </ScrollViewer>
             <TextBlock x:Name="EmptyText" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="380"
-                       TextAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}"
+                       TextAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Soft}"
                        IsHitTestVisible="False" />
         </Grid>
     </DockPanel>

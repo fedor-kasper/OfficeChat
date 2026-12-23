@@ -5,6 +5,12 @@ namespace OfficeChat.Services;
 
 public sealed class AppSettings
 {
+    public bool LightWorkspace { get; set; }
+    public int AccentIndex { get; set; }
+    public bool ReduceMotion { get; set; }
+    public bool CompactRows { get; set; }
+    public bool LargeChatText { get; set; }
+
     /// <summary>Постоянный идентификатор этого компьютера в чате.</summary>
     public Guid UserId { get; set; } = Guid.NewGuid();
 

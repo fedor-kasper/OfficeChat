@@ -1,18 +1,20 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="OfficeChat.Mobile.MobileApp"
-             RequestedThemeVariant="Light">
+             RequestedThemeVariant="Dark">
     <Application.Resources>
-        <SolidColorBrush x:Key="AccentBrush" Color="#2563EB" />
-        <SolidColorBrush x:Key="SidebarBrush" Color="#F3F5F8" />
-        <SolidColorBrush x:Key="MutedTextBrush" Color="#6B7280" />
+        <SolidColorBrush x:Key="CanvasBrush" Color="#10141D" />
+        <SolidColorBrush x:Key="InkBrush" Color="#EFF4FC" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#55DEC2" />
+        <SolidColorBrush x:Key="SidebarBrush" Color="#161C28" />
+        <SolidColorBrush x:Key="MutedTextBrush" Color="#ACBBD2" />
         <SolidColorBrush x:Key="OnlineBrush" Color="#22C55E" />
-        <SolidColorBrush x:Key="LineBrush" Color="#E5E7EB" />
-        <SolidColorBrush x:Key="OutgoingBrush" Color="#DBEAFE" />
-        <SolidColorBrush x:Key="IncomingBrush" Color="#F1F3F6" />
+        <SolidColorBrush x:Key="LineBrush" Color="#303D51" />
+        <SolidColorBrush x:Key="OutgoingBrush" Color="#173F40" />
+        <SolidColorBrush x:Key="IncomingBrush" Color="#1C2432" />
         <LinearGradientBrush x:Key="HeaderBrush" StartPoint="0%,0%" EndPoint="100%,0%">
-            <GradientStop Color="#2563EB" Offset="0" />
-            <GradientStop Color="#3B82F6" Offset="1" />
+            <GradientStop Color="#142337" Offset="0" />
+            <GradientStop Color="#165153" Offset="1" />
         </LinearGradientBrush>
     </Application.Resources>
 

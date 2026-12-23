@@ -202,6 +202,8 @@ public sealed class DiscoveryService : IDisposable
     {
         if (!peer.LanOnline) return;
         peer.LanOnline = false;
+        // Сообщение может вернуть контакт в сеть раньше первого объявления новой версии.
+        peer.AppVersion = "";
         Log.Info($"Не в сети: «{peer.Name}» ({peer.Machine})");
         PeerOffline?.Invoke(peer);
     }

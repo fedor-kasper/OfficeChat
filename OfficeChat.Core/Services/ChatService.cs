@@ -23,6 +23,7 @@ public sealed partial class ChatService : IDisposable
     private const int PageSize = 200;
 
     private readonly AppSettings _settings;
+    private bool _disposed;
     private readonly HistoryStore _store;
     private readonly DiscoveryService _discovery;
     private readonly MessagingService _messaging;
@@ -184,6 +185,7 @@ public sealed partial class ChatService : IDisposable
     /// </summary>
     public void NotifyTyping(Contact contact)
     {
+        if (contact.IsFavorites) return;
         if (contact.IsEveryone || !contact.IsOnline) return;
         var id = contact.Key;
         var now = DateTime.UtcNow;
@@ -328,7 +330,9 @@ public sealed partial class ChatService : IDisposable
     public async Task<bool> SendPacketAsync(Contact contact, ChatPacket packet)
     {
         var peer = contact.Peer;
-        if (peer != null && ViaServer(peer.Id)) return SendPacketViaServer(contact, packet);
+        // Сигналы сервера не передают файлы. Оба направления обновления идут по LAN.
+        if (peer != null && packet.Type is not (ChatPacket.UpdateRequest or ChatPacket.UpdatePackage)
+            && ViaServer(peer.Id)) return SendPacketViaServer(contact, packet);
         if (peer == null || peer.Address.Equals(IPAddress.None)) return false;
 
         Stamp(packet);
@@ -393,6 +397,12 @@ public sealed partial class ChatService : IDisposable
     {
         contact.Messages.Add(message);
         ResetTypingSent(contact);
+        if (contact.IsFavorites)
+        {
+            Save(contact, message);
+            EnqueueServerSend(message);
+            return;
+        }
         // С аккаунтом — сообщение уходит на сервер (сразу или когда появится связь).
         if (IsServerMode) EnqueueServerSend(message);
         if (contact.IsGroup)
@@ -494,6 +504,11 @@ public sealed partial class ChatService : IDisposable
         var fileName = Path.GetFileName(sourcePath);
         var storedPath = FileStore.NewPath(Guid.NewGuid(), fileName);
         await Task.Run(() => File.Copy(sourcePath, storedPath, overwrite: true));
+        if (_disposed)
+        {
+            FileStore.DeleteQuietly(storedPath);
+            return 0;
+        }
         var size = new FileInfo(storedPath).Length;
 
         foreach (var recipient in recipients)
@@ -708,13 +723,12 @@ public sealed partial class ChatService : IDisposable
             return;
         }
 
-        var changed = false;
+        var unread = contact.Messages.Where(m => !m.IsOutgoing && !m.IsRead).ToList();
+        _store.MarkIncomingRead(contact.Key, unread, group: false);
         var read = new List<Guid>();
-        foreach (var message in contact.Messages.Where(m => !m.IsOutgoing && !m.IsRead))
+        foreach (var message in unread)
         {
             message.IsRead = true;
-            Save(contact, message);
-            changed = true;
             if (!message.IsSystem) read.Add(message.Id);
         }
         if (IsServerMode && read.Count > 0 && IsServerPeer(contact.Peer!.Id))
@@ -725,7 +739,7 @@ public sealed partial class ChatService : IDisposable
             UnreadChanged?.Invoke();
         }
 
-        if (changed)
+        if (unread.Count > 0)
             _ = FlushAsync(contact);
     }
 
@@ -756,6 +770,7 @@ public sealed partial class ChatService : IDisposable
 
     private void FlushAll()
     {
+        if (_disposed) return;
         foreach (var peerId in _contactsByPeer.Keys
                      .Concat(_outbox.Select(o => o.PeerId))
                      .Concat(_store.PeersWithPendingGroupDeliveries())
@@ -1228,6 +1243,8 @@ public sealed partial class ChatService : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _ = DisposeServerAsync();
         _retryTimer.Stop();
         _typingTimer.Stop();

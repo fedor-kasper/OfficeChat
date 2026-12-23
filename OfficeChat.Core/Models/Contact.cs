@@ -19,6 +19,9 @@ public sealed class Contact : INotifyPropertyChanged
     public bool IsEveryone => Peer == null && Group == null;
 
     public bool IsGroup => Group != null;
+    public bool IsFavorites => Group != null && Protocol.ServerProtocol.IsFavoritesId(Group.Id);
+    public bool CanManageGroup => IsGroup && !IsFavorites;
+    public bool ShowInMobileList => IsConversation && !IsFavorites;
 
     /// <summary>Личная переписка с одним человеком.</summary>
     public bool IsPerson => Peer != null;
@@ -52,6 +55,11 @@ public sealed class Contact : INotifyPropertyChanged
         : Peer.IsOnline ? "в сети"
         : Peer.HasAccount ? "не в сети — сообщения получит, когда включит OfficeChat"
         : "не в сети — сообщения будут доставлены, когда компьютер появится";
+
+    // У одного аккаунта на сервере могут быть разные устройства. Версию сообщает только сосед по сети.
+    public string VersionText => Peer is { LanOnline: true } peer && Version.TryParse(peer.AppVersion, out var version)
+        ? "v" + (version.Revision == 0 ? version.ToString(3) : version.ToString())
+        : "";
 
     public string Subtitle => IsTyping ? TypingText
         : Group != null ? Group.StatusText
@@ -164,8 +172,11 @@ public sealed class Contact : INotifyPropertyChanged
                 OnPropertyChanged(nameof(Subtitle));
             };
         if (peer != null)
-            peer.PropertyChanged += (_, _) =>
+            peer.PropertyChanged += (_, e) =>
             {
+                if (e.PropertyName is nameof(Peer.AppVersion) or nameof(Peer.LanOnline))
+                    OnPropertyChanged(nameof(VersionText));
+                if (e.PropertyName == nameof(Peer.AppVersion)) return;
                 OnPropertyChanged(nameof(Title));
                 OnPropertyChanged(nameof(Subtitle));
                 OnPropertyChanged(nameof(IsOnline));

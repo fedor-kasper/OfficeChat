@@ -48,7 +48,9 @@ public sealed class ServerUpdater : BackgroundService
 
     /// <summary>Файл работающей программы (null — запущен не из собранного файла, а через dotnet).</summary>
     public static string? ProgramPath =>
-        Environment.ProcessPath is { } path && Path.GetFileNameWithoutExtension(path) != "dotnet" ? path : null;
+        System.Reflection.Assembly.GetEntryAssembly() == typeof(ServerUpdater).Assembly &&
+        Environment.ProcessPath is { } path &&
+        !Path.GetFileNameWithoutExtension(path).Equals("dotnet", StringComparison.OrdinalIgnoreCase) ? path : null;
 
     /// <summary>Ключ доступа GitHub (файл github-token в папке данных или переменная OFFICECHAT_GITHUB_TOKEN).</summary>
     public string? GitHubToken

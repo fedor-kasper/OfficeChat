@@ -77,7 +77,7 @@ public partial class ConversationPage : Page
     {
         if (_window == null)
         {
-            _window = new MessageWindow(_contact);
+            _window = new MessageWindow(_contact, 20);
             _window.HasMoreChanged += UpdateLoadOlder;
             MessagesList.ItemsSource = _window.Items;
         }
@@ -85,7 +85,11 @@ public partial class ConversationPage : Page
         MobileSession.Opened(_contact);
         _contact.Messages.CollectionChanged += OnMessagesChanged;
         _contact.PropertyChanged += OnContactChanged;
-        if (MobileSession.Chat is { } chat) chat.PresenceChanged += UpdateStatus;
+        if (MobileSession.Chat is { } chat)
+        {
+            chat.PresenceChanged += UpdateStatus;
+            chat.ServerStateChanged += UpdateStatus;
+        }
         UpdateStatus();
         GameButton.IsVisible = _contact.IsPerson;
         CameraButton.IsVisible = MobileSession.Platform.CanTakePhoto;
@@ -105,7 +109,11 @@ public partial class ConversationPage : Page
         Shell.KeyboardChanged -= OnKeyboardChanged;
         _contact.Messages.CollectionChanged -= OnMessagesChanged;
         _contact.PropertyChanged -= OnContactChanged;
-        if (MobileSession.Chat is { } chat) chat.PresenceChanged -= UpdateStatus;
+        if (MobileSession.Chat is { } chat)
+        {
+            chat.PresenceChanged -= UpdateStatus;
+            chat.ServerStateChanged -= UpdateStatus;
+        }
     }
 
     public override bool HandleBack()
@@ -122,7 +130,9 @@ public partial class ConversationPage : Page
 
     private void UpdateStatus()
     {
-        StatusText.Text = _contact.IsTyping ? _contact.TypingText
+        StatusText.Text = _contact.IsFavorites
+            ? MobileSession.Chat?.IsServerConnected == true ? "Ваши устройства" : "Синхронизация после подключения"
+            : _contact.IsTyping ? _contact.TypingText
             : _contact.IsGroup ? _contact.Group!.StatusText
             : _contact.IsOnline ? "в сети"
             : _contact.Peer?.HasAccount == true ? "не в сети — получит, когда включит OfficeChat"
@@ -134,7 +144,7 @@ public partial class ConversationPage : Page
         // Новое внизу — прокручиваем к нему; подгрузка старых (вставка в начало) — не трогаем.
         if (e.Action == NotifyCollectionChangedAction.Add && e.NewStartingIndex >= _contact.Messages.Count - e.NewItems!.Count)
         {
-            ScrollToEnd();
+            if (_stickToBottom || e.NewItems.OfType<ChatMessage>().Any(m => m.IsOutgoing)) ScrollToEnd();
             if (MobileSession.IsForeground) MobileSession.Chat?.MarkRead(_contact);
         }
     }
@@ -142,8 +152,12 @@ public partial class ConversationPage : Page
     private void ScrollToEnd()
     {
         _stickToBottom = true;
-        Dispatcher.UIThread.Post(() => MessagesScroll.ScrollToEnd(), DispatcherPriority.Background);
-        DispatcherTimer.RunOnce(() => MessagesScroll.ScrollToEnd(), TimeSpan.FromMilliseconds(200));
+        void ScrollIfNeeded()
+        {
+            if (_stickToBottom && Shell.Current == this) MessagesScroll.ScrollToEnd();
+        }
+        Dispatcher.UIThread.Post(ScrollIfNeeded, DispatcherPriority.Background);
+        DispatcherTimer.RunOnce(ScrollIfNeeded, TimeSpan.FromMilliseconds(200));
     }
 
     private void Back_Click(object? sender, RoutedEventArgs e) => Shell.Pop();
@@ -170,6 +184,11 @@ public partial class ConversationPage : Page
         var chat = MobileSession.Chat;
         var text = InputBox.Text?.Trim() ?? "";
         if (chat == null || text.Length == 0) return;
+        if (text.Length > Protocol.ServerProtocol.MaxTextLength)
+        {
+            _ = Dialogs.InfoAsync(this, $"Длина сообщения до {Protocol.ServerProtocol.MaxTextLength} символов. Разделите текст на части.");
+            return;
+        }
         if (_editing != null)
         {
             chat.Edit(_contact, _editing, text);
@@ -228,11 +247,29 @@ public partial class ConversationPage : Page
     {
         var chat = MobileSession.Chat;
         if (chat == null || TopLevel.GetTopLevel(this) is not { } top) return;
-        var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        IReadOnlyList<IStorageFile> files;
+        try
         {
-            Title = "Отправить файл или изображение",
-            AllowMultiple = true,
-        });
+            files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Отправить файл или изображение",
+                AllowMultiple = true,
+            });
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex)
+        {
+            await Dialogs.InfoAsync(this, $"Не удалось открыть список файлов: {ex.Message}");
+            return;
+        }
+        if (files.Count == 0) return;
+        try { await SendPickedFilesAsync(chat, files); }
+        finally { foreach (var file in files) file.Dispose(); }
+    }
+
+    private async Task SendPickedFilesAsync(ChatService chat, IReadOnlyList<IStorageFile> files)
+    {
+        if (MobileSession.Chat != chat || Shell.Current != this) return;
         var replyTo = _editing == null ? _replyTo : null;
         CancelCompose();
         foreach (var file in files)
@@ -248,9 +285,23 @@ public partial class ConversationPage : Page
                 {
                     await using (var source = await file.OpenReadAsync())
                     await using (var target = File.Create(copy))
-                        await source.CopyToAsync(target);
+                    {
+                        var buffer = new byte[81920];
+                        int count;
+                        while ((count = await source.ReadAsync(buffer)) > 0)
+                        {
+                            if (target.Position + count > FileStore.MaxBytes) throw new IOException("Размер файла превышает 1 ГБ");
+                            if (MobileSession.Chat != chat || Shell.Current != this) return;
+                            await target.WriteAsync(buffer.AsMemory(0, count));
+                        }
+                    }
+                    if (MobileSession.Chat != chat || Shell.Current != this) return;
                     if (ImageStore.IsImageFile(name) && new FileInfo(copy).Length <= ImageStore.MaxBytes)
-                        chat.SendImage(_contact, await File.ReadAllBytesAsync(copy), name, "", replyTo);
+                    {
+                        var bytes = await File.ReadAllBytesAsync(copy);
+                        if (MobileSession.Chat != chat || Shell.Current != this) return;
+                        chat.SendImage(_contact, bytes, name, "", replyTo);
+                    }
                     else
                         await chat.SendFileAsync(_contact, copy, "", replyTo);
                 }
@@ -284,10 +335,11 @@ public partial class ConversationPage : Page
             await Dialogs.InfoAsync(this, $"Не удалось сделать снимок: {ex.Message}");
             return;
         }
-        if (photo == null) return; // передумали
+        if (photo == null || MobileSession.Chat != chat || Shell.Current != this) return;
         var replyTo = _editing == null ? _replyTo : null;
         if (_editing == null) CancelCompose();
-        chat.SendImage(_contact, photo, $"Фото {DateTime.Now:yyyy-MM-dd HH-mm-ss}.jpg", "", replyTo);
+        try { chat.SendImage(_contact, photo, $"Фото {DateTime.Now:yyyy-MM-dd HH-mm-ss}.jpg", "", replyTo); }
+        catch (Exception ex) { await Dialogs.InfoAsync(this, $"Не удалось отправить фото: {ex.Message}"); }
     }
 
     private Flyout? _stickerFlyout;
@@ -357,6 +409,14 @@ public partial class ConversationPage : Page
         var chat = MobileSession.Chat;
         var menu = new List<Dialogs.Action>();
         menu.Add(new Dialogs.Action("↩ Ответить", () => StartReply(message)));
+        if (!_contact.IsFavorites && chat != null)
+            menu.Add(new Dialogs.Action("★ В избранное", async () =>
+            {
+                try { await chat.SaveToFavoritesAsync(message); }
+                catch (Exception ex) { await Dialogs.InfoAsync(this, $"Не удалось сохранить: {ex.Message}"); return; }
+                if (MobileSession.Chat == chat && Shell.Current == this)
+                    await Dialogs.InfoAsync(this, "Добавлено в «Избранное»");
+            }));
         if (message.HasText)
             menu.Add(new Dialogs.Action("📋 Копировать", async () =>
             {
@@ -383,7 +443,7 @@ public partial class ConversationPage : Page
     {
         if (MobileSession.Chat is not { } chat) return;
         var menu = new List<Dialogs.Action>();
-        if (_contact.IsGroup)
+        if (_contact.CanManageGroup)
             menu.Add(new Dialogs.Action("👥 Участники", () => Shell.Push(new GroupPage(_contact))));
         menu.Add(new Dialogs.Action(_contact.IsMuted ? "🔔 Включить уведомления" : "🔕 Без уведомлений",
             () => chat.SetMuted(_contact, !_contact.IsMuted)));
@@ -393,7 +453,7 @@ public partial class ConversationPage : Page
             if (await Dialogs.ConfirmAsync(this, "Удалить всю переписку на этом телефоне? У собеседника она останется.", "Очистить"))
                 chat.ClearConversation(_contact);
         }));
-        if (_contact.IsGroup)
+        if (_contact.CanManageGroup)
             menu.Add(new Dialogs.Action("Выйти из группы", async () =>
             {
                 if (!await Dialogs.ConfirmAsync(this, $"Выйти из группы «{_contact.Title}»?", "Выйти")) return;

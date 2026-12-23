@@ -30,7 +30,7 @@ public interface ICashTransport : IDisposable
 /// записи догонят остальных, когда связь появится. Пакеты зашифрованы ключом из кода кассы (AES-GCM):
 /// чужие компьютеры их не прочитают и не подделают. Работает в UI-потоке.
 /// </summary>
-public sealed class CashService : IDisposable
+public sealed partial class CashService : IDisposable
 {
     public const int SyncPort = 45683;
 
@@ -55,11 +55,20 @@ public sealed class CashService : IDisposable
     private ICashTransport? _transport;
     private UiTimer? _timer;
     private byte[]? _key;
-    private readonly ISupplierSite _site;
+    private readonly ISupplierSite? _site;
+    public Func<CashOperation, ISupplierSite?>? LocalSite { get; init; }
     // Заказы, взятые с сайта, по поставщикам (в журнал попадают, только когда кассир записал оплату).
     private readonly Dictionary<Guid, List<ExternalOrder>> _siteOrders = new();
     private UiTimer? _siteTimer;
+    private UiTimer? _alertTimer;
+    public event Action<Supplier, ExternalOrder, bool>? ShipmentDue;
+    public bool ManualEntry(Supplier supplier) => _store.ManualEntry(supplier.Id);
+    public void SetManualEntry(Supplier supplier, bool enabled) => _store.SetManualEntry(supplier.Id, enabled);
     private bool _refreshingSites;
+    private bool _refreshAgain;
+    private bool _disposed;
+    private CancellationTokenSource _siteStop = new();
+    private readonly SemaphoreSlim _siteRefreshGate = new(1, 1);
 
     /// <summary>Поставщики по алфавиту (убранные из списка не показываются).</summary>
     public ObservableCollection<Supplier> Suppliers { get; } = new();
@@ -86,8 +95,10 @@ public sealed class CashService : IDisposable
         SynchronizationContext? context = null, ISupplierSite? site = null)
     {
         _settings = settings;
-        _site = site ?? new ForumAutoSite();
+        _site = site;
         _store = new CashStore(databasePath);
+        Notifications = _store.NotificationData<ShipmentSettings>("settings") is { Valid: true } options
+            ? options : new();
         _ui = context ?? SynchronizationContext.Current ?? new SynchronizationContext();
         _createTransport = transport ?? (() => new UdpCashTransport());
         foreach (var op in _store.LoadAll()) Remember(op);
@@ -97,14 +108,24 @@ public sealed class CashService : IDisposable
     /// <summary>Включить синхронизацию по коду кассы из настроек (без кода — касса только на этом компьютере).</summary>
     public void Start()
     {
+        if (_disposed) return;
         Stop();
+        _siteStop = new CancellationTokenSource();
+        foreach (var supplier in Suppliers.Where(s => s.SiteLoaded))
+            if (_store.Alerts(supplier.Id) is { } saved) _alerts[supplier.Id] = saved;
         if (AutoSync)
         {
-            // Сайты поставщиков: первый раз — чуть погодя (сначала синхронизируемся с остальными кассами), дальше — регулярно.
+            if (ShipmentDue != null)
+            {
+                _alertTimer = new UiTimer { Interval = TimeSpan.FromSeconds(10) };
+                _alertTimer.Tick += (_, _) => CheckShipmentReminders(DateTimeOffset.UtcNow);
+                _alertTimer.Start();
+            }
+            // Первый запрос сразу при запуске, дальше — каждые десять минут.
             _siteTimer = new UiTimer { Interval = SiteInterval };
             _siteTimer.Tick += async (_, _) => await RefreshSitesAsync();
             _siteTimer.Start();
-            _ = Task.Delay(TimeSpan.FromSeconds(20)).ContinueWith(_ => _ui.Post(async _ => await RefreshSitesAsync(), null));
+            _ = RefreshSitesAsync();
         }
         if (string.IsNullOrWhiteSpace(_settings.CashCode)) return;
         _key = DeriveKey(_settings.CashCode);
@@ -133,10 +154,18 @@ public sealed class CashService : IDisposable
 
     public void Stop()
     {
+        _siteStop.Cancel();
+        _refreshAgain = false;
         _timer?.Dispose();
         _timer = null;
         _siteTimer?.Dispose();
         _siteTimer = null;
+        _alertTimer?.Dispose();
+        _alertTimer = null;
+        _alerts.Clear();
+        _outgoingSites.Clear();
+        _incomingSites.Clear();
+        _key = null;
         if (_transport != null)
         {
             _transport.Received -= OnReceived;
@@ -157,6 +186,7 @@ public sealed class CashService : IDisposable
         var stale = _peers.Where(p => DateTime.UtcNow - p.Value.LastSeen > PeerTimeout).Select(p => p.Key).ToList();
         foreach (var id in stale) _peers.Remove(id);
         if (stale.Count > 0) PeersChanged?.Invoke();
+        CheckSiteSources();
         if (Seal(Hello()) is { } data) _transport.Broadcast(data);
     }
 
@@ -190,10 +220,10 @@ public sealed class CashService : IDisposable
 
     /// <summary>Поставка: по накладной <paramref name="due"/>, выдали <paramref name="paid"/> (копейки).
     /// <paramref name="external"/> — заказ с сайта поставщика, если оплачиваем его.</summary>
-    public CashOperation RecordDelivery(Supplier supplier, long due, long paid, string comment, string external = "") =>
+    public CashOperation RecordDelivery(Supplier supplier, long due, long paid, string comment, string external = "", CashPaymentMethod paymentMethod = CashPaymentMethod.Unspecified) =>
         Record(new CashOperation
         {
-            Kind = CashKind.Delivery, SupplierId = supplier.Id, Due = due, Paid = paid, Comment = Clean(comment, 500), External = external,
+            Kind = CashKind.Delivery, SupplierId = supplier.Id, Due = due, Paid = paid, Comment = Clean(comment, 500), External = external, PaymentMethod = paymentMethod,
         });
 
     public CashOperation RecordReturn(Supplier supplier, long amount, string comment, string external = "") =>
@@ -218,14 +248,25 @@ public sealed class CashService : IDisposable
     /// Подключить поставщика к сайту: логин, пароль (хранится зашифрованным кодом кассы, уходит на все компьютеры кассы)
     /// и с какой даты учитывать заказы и возвраты. Пустой логин — отключить.
     /// </summary>
-    public void Link(Supplier supplier, string login, string password, DateTime since)
+    public void Link(Supplier supplier, string login, string password, DateTime since, string siteId = ForumAutoSite.Id,
+        string forumLogin = "", string forumPassword = "")
     {
+        if (login.Length > 0 && !SupplierInvoices.BrowserOnly(siteId)) _ = SupplierSites.Create(siteId);
+        if (SupplierInvoices.BrowserOnly(siteId)) password = "";
+        var api = login.Length > 0 && siteId == ForumAutoSite.Id && forumLogin.Length > 0;
+        var secret = api && forumPassword.Length > 0 ? ProtectSecret(forumPassword)
+            : api && supplier.Link?.ForumLogin == forumLogin ? supplier.Link.ForumSecret : "";
+        if (api && secret.Length == 0) throw new SiteException("Введите пароль API Форума");
         Record(new CashOperation
         {
-            Kind = CashKind.SupplierLinked, SupplierId = supplier.Id, Name = login.Length > 0 ? ForumAutoSite.Id : "",
-            Login = Clean(login, 100), Secret = login.Length > 0 ? ProtectSecret(password) : "", Since = new DateTimeOffset(since.Date),
+            Kind = CashKind.SupplierLinked, SupplierId = supplier.Id, Name = login.Length > 0 ? siteId : "",
+            Login = Clean(login, 100), Secret = login.Length > 0 ? ProtectSecret(password) : "", Since = new DateTimeOffset(since),
+            ForumLogin = api ? forumLogin : "", ForumSecret = secret,
         });
         _siteOrders.Remove(supplier.Id);
+        supplier.SiteBalance = null;
+        supplier.SiteBalanceUpdatedAt = null;
+        supplier.SitePayments.Clear();
         supplier.SiteStatus = login.Length > 0 ? "Подключено — загружаем заказы…" : "";
         Rebuild();
         Changed?.Invoke();
@@ -298,6 +339,7 @@ public sealed class CashService : IDisposable
     /// <summary>Пересчитать поставщиков и балансы по всему журналу (записей немного — это быстро).</summary>
     private void Rebuild()
     {
+        var previousLinks = _suppliers.ToDictionary(p => p.Key, p => p.Value.Link);
         var ordered = _ops.OrderBy(o => o.CreatedAt).ThenBy(o => o.DeviceId).ThenBy(o => o.Seq).ToList();
         var cancels = new Dictionary<Guid, CashOperation>();
         foreach (var op in ordered.Where(o => o.Kind == CashKind.Cancel)) cancels.TryAdd(op.TargetId, op);
@@ -339,6 +381,18 @@ public sealed class CashService : IDisposable
 
         foreach (var supplier in _suppliers.Values)
         {
+            if (previousLinks.GetValueOrDefault(supplier.Id) != supplier.Link)
+            {
+                if (previousLinks.GetValueOrDefault(supplier.Id) is { } previous) ForgetSite(previous.Id);
+                _siteOrders.Remove(supplier.Id);
+                _alerts.Remove(supplier.Id);
+                supplier.SiteBalance = null;
+                supplier.SiteBalanceUpdatedAt = null;
+                supplier.SitePayments = new();
+                supplier.ActiveForumOrders = new();
+                supplier.SiteStatus = "";
+                if (supplier.Link != null) RestoreSite(supplier);
+            }
             long balance = 0;
             foreach (var entry in supplier.Entries)
             {
@@ -367,6 +421,15 @@ public sealed class CashService : IDisposable
 
     // ---- Сайты поставщиков ----
 
+    public static bool IsShipment(ExternalOrder order)
+    {
+        if (order.ForumStatus != null) return order.ForumStatus is 90 or 100;
+        var status = order.Status.Trim().ToLowerInvariant().Replace('ё', 'е');
+        return status is "отгружен" or "отгружено" or "выдан" or "продан" or "получен"
+            or "готов" or "готов к выдаче" or "готов к погрузке" or "можно забрать"
+            or "передан в доставку" or "передан курьеру" or "в пути" or "доставляется";
+    }
+
     /// <summary>Ожидающие оплаты заказы: с сайта, не раньше даты начала учёта, не аннулированные и ещё не записанные.</summary>
     private void UpdatePending(Supplier supplier)
     {
@@ -382,17 +445,19 @@ public sealed class CashService : IDisposable
             .Where(e => e.Counts && e.Operation.Kind == CashKind.Delivery && e.Operation.External.Length == 0)
             .Select(e => e.Operation).ToList();
         var pending = new List<ExternalOrder>();
-        foreach (var order in orders.Where(o => o.Date >= since.Date && o.Sum > 0 && !IsCancelledStatus(o.Status) &&
+        foreach (var order in orders.Where(o => o.Date >= since.LocalDateTime && o.Sum > 0 && !IsCancelledStatus(o.Status) &&
                                                 !supplier.Recorded.Contains(o.External)).OrderBy(o => o.Date))
         {
             var paid = manual.FirstOrDefault(m => m.Due == order.Sum && m.CreatedAt.LocalDateTime >= order.Date.AddHours(-1));
             if (paid != null) manual.Remove(paid);
             else pending.Add(order);
         }
-        supplier.PendingOrders = pending;
+        supplier.PendingOrders = supplier.Link.Name == ForumAutoSite.Id
+            ? pending.OrderByDescending(o => o.ForumStatus == 90).ToList()
+            : pending;
     }
 
-    private static bool IsCancelledStatus(string status) => status.Contains("Аннулир", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsCancelledStatus(string status) => status.Contains("Аннулир", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Возврат, который поставщик уже зачислил нам на баланс.</summary>
     public static bool IsCreditedReturn(ExternalReturn r) => r.Status.Contains("на баланс", StringComparison.OrdinalIgnoreCase);
@@ -403,12 +468,37 @@ public sealed class CashService : IDisposable
     /// </summary>
     public async Task RefreshSitesAsync()
     {
-        if (_refreshingSites || !_settings.CashMode) return;
+        if (_disposed || _siteStop.IsCancellationRequested) return;
+        if (_refreshingSites || !_settings.CashMode)
+        {
+            if (_refreshingSites && _settings.CashMode) _refreshAgain = true;
+            Log.Info($"Касса: обновление сайтов пропущено — {(_refreshingSites ? "уже выполняется" : "режим кассы выключен")}");
+            return;
+        }
         _refreshingSites = true;
         try
         {
-            foreach (var supplier in _suppliers.Values.Where(s => s.Link != null && Suppliers.Contains(s)).ToList())
-                await RefreshSupplierAsync(supplier, null);
+            do
+            {
+                _refreshAgain = false;
+                foreach (var supplier in _suppliers.Values.Where(s => s.Link != null && Suppliers.Contains(s)).ToList())
+                {
+                    if (_disposed || _siteStop.IsCancellationRequested) break;
+                    var debug = new SiteDebug(supplier.Link!.Name);
+                    debug.Line($"Автоматический отчёт: поставщик «{supplier.Name}», {supplier.Id}; учёт с {supplier.Link?.Since:O}");
+                    try
+                    {
+                        await RefreshSupplierAsync(supplier, debug);
+                        DescribePending(supplier, debug);
+                    }
+                    finally
+                    {
+                        debug.Line($"Состояние: {supplier.SiteStatus}; карточек в модели: {supplier.PendingOrders.Count}");
+                        try { Log.Info($"Касса: диагностика сайта: {debug.Save(automatic: true)}"); }
+                        catch (Exception ex) { Log.Warn("Касса: не удалось сохранить диагностику сайта", ex); }
+                    }
+                }
+            } while (_refreshAgain && !_disposed && !_siteStop.IsCancellationRequested);
         }
         finally
         {
@@ -422,14 +512,14 @@ public sealed class CashService : IDisposable
     /// </summary>
     public async Task<string> DebugSiteAsync(Supplier supplier)
     {
-        var debug = new SiteDebug();
+        var debug = new SiteDebug(supplier.Link?.Name ?? ForumAutoSite.Id);
         debug.Line($"Касса: компьютер {Environment.MachineName}, код кассы {(_settings.CashCode.Length > 0 ? "задан" : "не задан")}, " +
                    $"записей в журнале {_ops.Count}, поставщик «{supplier.Name}», баланс {Money.Format(supplier.Balance)}");
         if (supplier.Link is not { } link)
             debug.Line("Поставщик не подключён к сайту (кнопка «🌐 Сайт…»)");
         else
         {
-            debug.Line($"Подключение: сайт {link.Name}, логин «{link.Login}», учёт с {link.Since?.LocalDateTime:dd.MM.yyyy}, " +
+            debug.Line($"Подключение: сайт {link.Name}, учёт с {link.Since?.LocalDateTime:dd.MM.yyyy}, " +
                        $"подключил {link.Author} ({link.Machine}) {link.CreatedAt.LocalDateTime:dd.MM.yyyy HH:mm}");
             debug.Line($"Уже учтены с сайта: {string.Join(", ", supplier.Recorded.DefaultIfEmpty("нет"))}");
             if (_refreshingSites) debug.Line("Внимание: в это время уже шло обычное обновление");
@@ -444,8 +534,40 @@ public sealed class CashService : IDisposable
 
     private async Task RefreshSupplierAsync(Supplier supplier, SiteDebug? debug)
     {
+        debug?.Line("Ожидание очереди загрузки сайта");
+        if (_disposed || _siteStop.IsCancellationRequested) return;
+        var cancel = _siteStop.Token;
+        try { await _siteRefreshGate.WaitAsync(cancel); }
+        catch (OperationCanceledException) { debug?.Line("Загрузка отменена при остановке кассы"); return; }
+        try
+        {
+            if (supplier.Link == null)
+            {
+                debug?.Line("Загрузка пропущена: поставщик отключён от сайта");
+                return;
+            }
+            await RefreshSupplierCoreAsync(supplier, debug, cancel);
+        }
+        finally { _siteRefreshGate.Release(); }
+    }
+
+    private async Task RefreshSupplierCoreAsync(Supplier supplier, SiteDebug? debug, CancellationToken cancel)
+    {
         var link = supplier.Link!;
-        if (UnprotectSecret(link.Secret) is not { } password)
+        var local = _site ?? LocalSite?.Invoke(link);
+        // A linked site has one automatic login. A local browser session may be on any till.
+        if (local == null && (SupplierInvoices.BrowserOnly(link.Name) ||
+            (!string.IsNullOrWhiteSpace(_settings.CashCode) && link.DeviceId != _settings.CashDeviceId) ||
+            RemoteSource(link) != null))
+        {
+            _outgoingSites.Remove(link.Id);
+            ShowRemoteStatus(supplier, debug);
+            Changed?.Invoke();
+            return;
+        }
+        supplier.SiteBalanceStale = true;
+        if ((SupplierInvoices.BrowserOnly(link.Name) || (local != null && _site == null)
+                ? "" : UnprotectSecret(link.Secret)) is not { } password)
         {
             supplier.SiteStatus = "Не удалось расшифровать пароль сайта (сменили код кассы?) — подключите сайт заново";
             debug?.Line(supplier.SiteStatus);
@@ -454,24 +576,108 @@ public sealed class CashService : IDisposable
         }
         try
         {
-            var data = await _site.FetchAsync(link.Login, password, link.Since?.Date ?? DateTime.Today, CancellationToken.None, debug);
-            if (supplier.Link != link) return; // пока ходили — переподключили
+            var start = link.Since?.LocalDateTime ?? DateTime.Today;
+            var useApi = link.Name == ForumAutoSite.Id && link.ForumLogin.Length > 0;
+            var warning = "";
+            var archiveFailed = false;
+            SiteData data;
+            try
+            {
+                var site = local ?? SupplierSites.Create(link.Name);
+                data = await site.FetchAsync(link.Login, password, start, cancel, debug);
+            }
+            catch (Exception ex) when (useApi && !cancel.IsCancellationRequested && ex is SiteException or HttpRequestException)
+            {
+                archiveFailed = true;
+                warning = "Кабинет не обновлён. " + ex.Message;
+                data = new SiteData([], []);
+            }
+            if (data.Warning.Length > 0) warning = data.Warning;
+            List<ExternalOrder> current = [];
+            if (useApi && !_disposed && !cancel.IsCancellationRequested && supplier.Link == link)
+            {
+                var previous = _store.ForumOrders(link.Id);
+                current = previous;
+                try
+                {
+                    var apiPassword = UnprotectSecret(link.ForumSecret) ?? throw new SiteException("Введите пароль API заново");
+                    current = await new ForumOrdersApi().ReadAsync(link.ForumLogin, apiPassword, start,
+                        previous.Where(o => !data.ForumAliases.Contains(o.Number)).ToList(),
+                        [.. data.Orders, .. data.ForumOrders], cancel, debug);
+                    if (_disposed || cancel.IsCancellationRequested || supplier.Link != link) return;
+                    _store.SaveForumOrders(link.Id, current);
+                }
+                catch (SiteException ex)
+                {
+                    if (archiveFailed) throw new SiteException(warning + " · " + ex.Message);
+                    warning = (warning.Length > 0 ? warning + " · " : "") + ex.Message + ". Статусы API не обновлены";
+                }
+                if (_disposed || cancel.IsCancellationRequested || supplier.Link != link) return;
+                if (archiveFailed)
+                    current.AddRange((_siteOrders.GetValueOrDefault(supplier.Id) ?? []).Concat(supplier.ActiveForumOrders));
+            }
+            if (_disposed || cancel.IsCancellationRequested || supplier.Link != link)
+            {
+                debug?.Line("Ответ не применён: подключение поставщика изменилось во время загрузки");
+                return;
+            }
+            if (local == null && RemoteSource(link) != null)
+            {
+                ShowRemoteStatus(supplier, debug);
+                Changed?.Invoke();
+                return;
+            }
+            if (link.Name == ForumAutoSite.Id)
+            {
+                supplier.ActiveForumOrders = data.MergeForumOrders(current);
+                debug?.Line($"Форум · активных {supplier.ActiveForumOrders.Count}. {warning}");
+            }
             _siteOrders[supplier.Id] = data.Orders;
-            var added = ApplyReturns(supplier, data.Returns);
+            if (!archiveFailed && data.Warning.Length == 0)
+            {
+                supplier.SiteBalance = data.Balance;
+                supplier.SiteBalanceUpdatedAt = DateTime.Now;
+                supplier.SiteBalanceSource = data.BalanceSource;
+                supplier.SiteBalanceStale = false;
+                supplier.SitePayments = data.Payments;
+            }
+            debug?.Line($"Сверка: сайт={(data.Balance is { } b ? Money.Format(b) : "не получен")}; приложение={Money.Format(supplier.Balance)}");
+            var added = ApplyReturns(supplier, data.Returns, debug);
             Rebuild();
+            ObserveShipments(supplier, DateTimeOffset.UtcNow);
+            if (!archiveFailed && data.Warning.Length == 0) PublishSite(supplier, local != null, debug);
+            else _outgoingSites.Remove(link.Id);
             var since = link.Since?.Date ?? DateTime.Today;
-            supplier.SiteStatus = $"Сайт: обновлено в {DateTime.Now:HH:mm} — заказов с {since:dd.MM}: {data.Orders.Count}, " +
+            supplier.SiteStatus = SupplierInvoices.BrowserOnly(link.Name)
+                ? $"Обновлено в {DateTime.Now:HH:mm} · накладных в отчёте с {since:dd.MM}: {data.Orders.Count}"
+                : $"Сайт: обновлено в {DateTime.Now:HH:mm} — заказов с {since:dd.MM}: {Math.Max(data.Orders.Count, data.ForumOrders.Count)}, " +
                                   $"возвратов на баланс: {data.Returns.Count(IsCreditedReturn)}" +
-                                  (added > 0 ? $" (новых: {added})" : "");
+                                  (added > 0 ? $" (новых: {added})" : "") + (warning.Length > 0 ? " · " + warning : "");
             Log.Info($"Касса: сайт {link.Login} — заказов {data.Orders.Count}, возвратов {data.Returns.Count}, новых возвратов {added}");
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            debug?.Line("Загрузка отменена при остановке кассы");
+            return;
         }
         catch (SiteException ex)
         {
+            if (cancel.IsCancellationRequested || supplier.Link != link) return;
+            _outgoingSites.Remove(link.Id);
+            if (local == null && RemoteSource(link) != null)
+            {
+                ShowRemoteStatus(supplier, debug);
+                Changed?.Invoke();
+                return;
+            }
+            debug?.Line($"ОШИБКА сайта: {ex}");
             supplier.SiteStatus = $"Сайт ({DateTime.Now:HH:mm}): {ex.Message}";
             Log.Warn($"Касса: сайт {link.Login}: {ex.Message}", ex.InnerException);
         }
         catch (Exception ex) when (debug != null)
         {
+            if (cancel.IsCancellationRequested || supplier.Link != link) return;
+            _outgoingSites.Remove(link.Id);
             // В отладке любая ошибка — в отчёт (и на экран), а не падение программы.
             supplier.SiteStatus = $"Сайт ({DateTime.Now:HH:mm}): {ex.GetType().Name}: {ex.Message}";
             debug.Line($"НЕОЖИДАННАЯ ОШИБКА: {ex}");
@@ -488,7 +694,7 @@ public sealed class CashService : IDisposable
             debug.Line("Заказы с сайта не получены");
             return;
         }
-        var since = supplier.Link?.Since?.Date ?? DateTime.Today;
+        var since = supplier.Link?.Since?.LocalDateTime ?? DateTime.Today;
         debug.Line($"Заказов получено: {orders.Count}, ждут оплаты: {supplier.PendingOrders.Count}");
         foreach (var order in orders.OrderBy(o => o.Date))
         {
@@ -503,13 +709,18 @@ public sealed class CashService : IDisposable
     }
 
     /// <summary>Возвраты «Поставлен на баланс», которых ещё нет в журнале, — записать. Возвращает, сколько записали.</summary>
-    private int ApplyReturns(Supplier supplier, List<ExternalReturn> returns)
+    private int ApplyReturns(Supplier supplier, List<ExternalReturn> returns, SiteDebug? debug = null)
     {
-        var since = supplier.Link?.Since?.Date ?? DateTime.Today;
+        var since = supplier.Link?.Since?.LocalDateTime ?? DateTime.Today;
         var added = 0;
-        foreach (var item in returns.Where(r => IsCreditedReturn(r) && r.Date >= since && r.Sum > 0 && !supplier.Recorded.Contains(r.External))
-                     .OrderBy(r => r.Date))
+        foreach (var item in returns.OrderBy(r => r.Date))
         {
+            var why = !IsCreditedReturn(item) ? "статус не «на баланс»"
+                : item.Date < since ? "раньше даты начала учёта"
+                : item.Sum <= 0 ? "сумма не положительная"
+                : supplier.Recorded.Contains(item.External) ? "уже записан в журнале" : null;
+            debug?.Line($"Возврат {item.Number}, {item.Date:dd.MM.yyyy}, «{item.Status}», {Money.Format(item.Sum)}: {why ?? "записываем на баланс"}");
+            if (why != null) continue;
             var penalty = item.Penalty is "" or "0" ? "" : $", штраф {item.Penalty}";
             RecordReturn(supplier, item.Sum, $"Возврат №{item.Number} от {item.Date:dd.MM.yyyy} ({item.Reason}{penalty}) — с сайта", item.External);
             added++;
@@ -576,6 +787,7 @@ public sealed class CashService : IDisposable
         public bool WasInSync { get; set; }
         public DateTime LastHelloReply { get; set; }
         public DateTime LastFullRequest { get; set; }
+        public Dictionary<Guid, CashSiteOffer> Sites { get; set; } = new();
     }
 
     private CashPacket Hello() => new()
@@ -586,6 +798,7 @@ public sealed class CashService : IDisposable
         Author = _settings.DisplayName,
         Vector = new Dictionary<Guid, long>(_contiguous),
         Count = _ops.Count,
+        Sites = SiteOffers(),
     };
 
     private bool InSyncWith(Dictionary<Guid, long> vector, int count) =>
@@ -594,8 +807,9 @@ public sealed class CashService : IDisposable
 
     private void OnReceived(byte[] data, IPEndPoint from)
     {
+        var generation = _siteStop;
         if (Open(data) is not { } packet) return;
-        _ui.Post(_ => Handle(packet, from), null);
+        _ui.Post(_ => { if (!generation.IsCancellationRequested) Handle(packet, from); }, null);
     }
 
     /// <summary>Пакет от другого компьютера кассы (в UI-потоке).</summary>
@@ -609,6 +823,9 @@ public sealed class CashService : IDisposable
                 break;
             case CashPacket.OpsType when packet.Ops != null:
                 Receive(packet.Ops);
+                break;
+            case CashPacket.SiteRequestType or CashPacket.SitePartType or CashPacket.SiteRefreshType:
+                HandleSitePacket(packet, from);
                 break;
             case CashPacket.WantAllType:
                 // У него столько же записей по номерам, но меньше по счёту — шлём всё, пусть сам разберётся.
@@ -652,6 +869,7 @@ public sealed class CashService : IDisposable
         }
 
         if (!RefreshPeerSync() && isNew) PeersChanged?.Invoke();
+        OnSiteOffers(peer, hello.Sites);
     }
 
     /// <summary>Пересчитать «всё совпадает» по каждому компьютеру; true — что-то поменялось (и сообщили).</summary>
@@ -703,11 +921,11 @@ public sealed class CashService : IDisposable
 
     private static bool IsValid(CashOperation op) =>
         op.Id != Guid.Empty && op.DeviceId != Guid.Empty && op.Seq > 0 && op.SupplierId != Guid.Empty &&
-        Enum.IsDefined(op.Kind) && op.Due is >= 0 and <= Money.MaxAmount && op.Paid is >= 0 and <= Money.MaxAmount &&
+        Enum.IsDefined(op.Kind) && Enum.IsDefined(op.PaymentMethod) && op.Due is >= 0 and <= Money.MaxAmount && op.Paid is >= 0 and <= Money.MaxAmount &&
         op.Amount is >= 0 and <= Money.MaxAmount && op.Name.Length <= 100 && op.Comment.Length <= 500 &&
         op.Author.Length <= 100 && op.Machine.Length <= 100 && (op.Kind != CashKind.Cancel || op.TargetId != Guid.Empty) &&
         op.Balance is >= -Money.MaxAmount and <= Money.MaxAmount && op.External.Length <= 100 && op.Login.Length <= 100 &&
-        op.Secret.Length <= 1000;
+        op.Secret.Length <= 1000 && op.ForumLogin is { Length: <= 100 } && op.ForumSecret is { Length: <= 1000 };
 
     // ---- Шифрование ----
 
@@ -748,6 +966,8 @@ public sealed class CashService : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         Stop();
         _store.Dispose();
     }
@@ -759,6 +979,14 @@ public sealed class CashPacket
     public const string HelloType = "hello";
     public const string OpsType = "ops";
     public const string WantAllType = "want-all";
+    public const string SiteRequestType = "site-get";
+    public const string SitePartType = "site-part";
+    public const string SiteRefreshType = "site-refresh";
+
+    [JsonPropertyName("sites"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<Guid, CashSiteOffer>? Sites { get; set; }
+    [JsonPropertyName("site"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CashSitePart? Site { get; set; }
 
     [JsonPropertyName("t")] public string Type { get; set; } = HelloType;
     [JsonPropertyName("dev")] public Guid DeviceId { get; set; }

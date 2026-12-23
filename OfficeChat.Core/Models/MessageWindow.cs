@@ -19,6 +19,7 @@ public sealed class MessageWindow : IDisposable
     public const int Step = 60;
 
     private readonly Contact _contact;
+    private readonly int _initialCount;
     // Индекс в Contact.Messages первого показанного сообщения (всё, что раньше, — скрыто).
     private int _start;
 
@@ -31,10 +32,11 @@ public sealed class MessageWindow : IDisposable
     /// <summary>Поменялось <see cref="HasMore"/>.</summary>
     public event Action? HasMoreChanged;
 
-    public MessageWindow(Contact contact)
+    public MessageWindow(Contact contact, int initialCount = InitialCount)
     {
         _contact = contact;
-        _start = Math.Max(0, contact.Messages.Count - InitialCount);
+        _initialCount = Math.Max(1, initialCount);
+        _start = Math.Max(0, contact.Messages.Count - _initialCount);
         for (var i = _start; i < contact.Messages.Count; i++) Items.Add(contact.Messages[i]);
         contact.Messages.CollectionChanged += OnSourceChanged;
         contact.PropertyChanged += OnContactChanged;
@@ -93,7 +95,7 @@ public sealed class MessageWindow : IDisposable
             default:
                 // Очистили или переставили — показываем заново последние.
                 Items.Clear();
-                _start = Math.Max(0, _contact.Messages.Count - InitialCount);
+                _start = Math.Max(0, _contact.Messages.Count - _initialCount);
                 for (var i = _start; i < _contact.Messages.Count; i++) Items.Add(_contact.Messages[i]);
                 break;
         }

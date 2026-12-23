@@ -48,6 +48,15 @@ public partial class MainWindow : Window
         InitializeComponent();
         Icon = AppIcon.CreateImageSource();
         _settings = settings;
+        ApplyLook();
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && LookPanel.IsVisible)
+            {
+                LookPanel.Visibility = Visibility.Collapsed;
+                e.Handled = true;
+            }
+        };
         _account = account;
         MyNameText.Text = settings.DisplayName;
 
@@ -59,6 +68,7 @@ public partial class MainWindow : Window
         if (session != null)
         {
             _chat.UseServer(session);
+            FavoritesButton.Visibility = Visibility.Visible;
             _chat.ServerStateChanged += UpdateServerStatus;
             _chat.SessionExpired += OnSessionExpired;
             UpdateServerStatus();
@@ -69,6 +79,7 @@ public partial class MainWindow : Window
         // Список упорядочен по последнему сообщению: открытая переписка, переехав вверх, остаётся выбранной.
         _chat.Contacts.CollectionChanged += (_, e) =>
         {
+            if (e.Action is NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Reset) TrimTimelines();
             if (e.Action == NotifyCollectionChangedAction.Move && _current != null && e.OldItems?.Contains(_current) == true &&
                 ContactsList.SelectedItem != _current)
                 ContactsList.SelectedItem = _current;
@@ -122,10 +133,18 @@ public partial class MainWindow : Window
         _reminders.Start();
         UpdateRemindersButton();
 
-        _cash = new CashService(settings);
+        _cash = new CashService(settings) { LocalSite = CashView.ResolveSite };
         CashView.Attach(_cash);
         CashView.Closed += ShowReminders;
         _cash.Changed += UpdateCashSidebar;
+        _cash.ShipmentDue += (supplier, order, repeat) =>
+            _notifications.ShowShipment(this, _cash, supplier, order, repeat, OpenShipment);
+        _cash.NotificationSettingsChanged += () =>
+        {
+            UpdateAlertButton();
+            _notifications.RefreshShipments(_cash.Suppliers.Where(s => _cash.NotificationsEnabled(s) && !_cash.QuietNow));
+        };
+        _cash.Changed += () => _notifications.RefreshShipments(_cash.Suppliers);
         _cash.PeersChanged += UpdateCashSidebar;
         ApplyCashMode();
 
@@ -137,6 +156,18 @@ public partial class MainWindow : Window
         Activated += (_, _) =>
         {
             if (_current != null) _chat.MarkRead(_current);
+        };
+        // Не каждый переход фокуса: только показ из трея и восстановление свёрнутого окна.
+        var wasMinimized = WindowState == WindowState.Minimized;
+        StateChanged += (_, _) =>
+        {
+            var minimized = WindowState == WindowState.Minimized;
+            if (wasMinimized && !minimized && IsVisible) _ = _cash.RefreshSitesAsync();
+            wasMinimized = minimized;
+        };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible && WindowState != WindowState.Minimized) _ = _cash.RefreshSitesAsync();
         };
 
         OnPresenceChanged();
@@ -161,6 +192,8 @@ public partial class MainWindow : Window
     {
         // Сработавшие срочные напоминания тоже заставляют значок мигать.
         var unread = _chat.TotalUnread + (_reminders?.AttentionCount ?? 0);
+        ChatBadge.Visibility = _chat.TotalUnread > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ChatBadgeText.Text = _chat.TotalUnread.ToString();
         _tray.SetUnread(unread);
         TaskbarItemInfo.Overlay = unread > 0 ? AppIcon.CreateTaskbarOverlay(unread) : null;
         TaskbarItemInfo.Description = unread > 0 ? $"Непрочитанных: {unread}" : "";
@@ -255,8 +288,11 @@ public partial class MainWindow : Window
     // ---- Трей и всплывающие окна ----
 
     /// <summary>Показывает окно (в том числе из трея) и открывает переписку.</summary>
+    private void Favorites_Click(object sender, RoutedEventArgs e) => OpenConversation(_chat.Favorites());
+
     public void OpenConversation(Contact contact)
     {
+        Navigate(false);
         ShowFromTray();
         ContactsList.SelectedItem = contact;
         ContactsList.ScrollIntoView(contact);
@@ -293,8 +329,13 @@ public partial class MainWindow : Window
             _current.Messages.CollectionChanged -= OnCurrentMessagesChanged;
             _current.PropertyChanged -= OnCurrentContactChanged;
         }
-        _window?.Dispose();
+        if (_window != null)
+        {
+            _window.HasMoreChanged -= UpdateLoadOlder;
+            MessagesList.Visibility = Visibility.Collapsed;
+        }
         _window = null;
+        TrimTimelines();
 
         CancelCompose();
         _current = ContactsList.SelectedItem as Contact;
@@ -319,11 +360,11 @@ public partial class MainWindow : Window
         _current.PropertyChanged += OnCurrentContactChanged;
 
         ChatPanel.Visibility = Visibility.Visible;
+        Enter(ChatPanel);
         ChatPanel.DataContext = _current;
         // На экране — только последние сообщения: переписка с большой историей открывается сразу.
-        _window = new MessageWindow(_current);
+        _window = ActivateTimeline(_current);
         _window.HasMoreChanged += UpdateLoadOlder;
-        MessagesList.ItemsSource = _window.Items;
         UpdateLoadOlder();
 
         UpdateChatHeader();
@@ -350,6 +391,12 @@ public partial class MainWindow : Window
         if (_current == null) return;
 
         ChatTitleText.Text = _current.IsEveryone ? "Сообщение всем" : _current.Title;
+        MuteButton.Visibility = _current.IsFavorites ? Visibility.Collapsed : Visibility.Visible;
+        if (_current.IsFavorites)
+        {
+            ChatStatusText.Text = _chat.IsServerConnected ? "Заметки и файлы на ваших устройствах" : "Ожидаем подключения к серверу";
+            return;
+        }
         UpdateMuteButton();
         if (_current.IsTyping)
         {
@@ -720,6 +767,23 @@ public partial class MainWindow : Window
 
     private static ChatMessage? MessageOf(object sender) => (sender as FrameworkElement)?.DataContext as ChatMessage;
 
+    private void FavoriteMenu_Loaded(object sender, RoutedEventArgs e)
+    {
+        ((MenuItem)sender).Visibility = _chat.IsServerMode && _current is { IsFavorites: false } &&
+            MessageOf(sender) is { IsSystem: false } ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void SaveFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_chat.IsServerMode || MessageOf(sender) is not { IsSystem: false } message) return;
+        try
+        {
+            await _chat.SaveToFavoritesAsync(message);
+            _tray.ShowHint("Избранное", "Сообщение добавлено в избранное");
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Не удалось сохранить в избранное"); }
+    }
+
     private void Image_Click(object sender, MouseButtonEventArgs e)
     {
         if (MessageOf(sender) is { } message) OpenImage(message);
@@ -928,6 +992,9 @@ public partial class MainWindow : Window
     private void Menu_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu { PlacementTarget = MenuButton, Placement = PlacementMode.Bottom };
+        var appearance = new MenuItem { Header = "Оформление…" };
+        appearance.Click += Appearance_Click;
+        menu.Items.Add(appearance);
         var settings = new MenuItem { Header = "Имя и автозапуск…" };
         settings.Click += Settings_Click;
         menu.Items.Add(settings);
@@ -1002,10 +1069,11 @@ public partial class MainWindow : Window
 
     private void UpdateServerStatus()
     {
+        if (_current?.IsFavorites == true) UpdateChatHeader();
         ServerStatusText.Visibility = Visibility.Visible;
         var connected = _chat.IsServerConnected;
         ServerStatusText.Text = connected ? "● на связи с сервером" : "○ нет связи с сервером — работаем напрямую";
-        ServerStatusText.Foreground = new SolidColorBrush(connected ? Color.FromRgb(0x16, 0xA3, 0x4A) : Color.FromRgb(0xB4, 0x53, 0x09));
+        ServerStatusText.SetResourceReference(TextBlock.ForegroundProperty, connected ? "Good" : "Warn");
         ServerStatusText.ToolTip = connected
             ? $"Сервер {_account?.ServerName} ({_account?.ServerHost}): переписка синхронизируется на все ваши устройства"
             : "Сообщения уходят компьютерам напрямую; на сервер всё отправится, когда связь появится";
@@ -1096,6 +1164,7 @@ public partial class MainWindow : Window
     /// <summary>Открыть доску напоминаний на месте переписки.</summary>
     public void ShowReminders()
     {
+        Enter(RemindersView);
         ShowFromTray();
         RemindersView.Visibility = Visibility.Visible;
         ContactsList.SelectedItem = null;
@@ -1110,23 +1179,39 @@ public partial class MainWindow : Window
     private void ApplyCashMode()
     {
         var on = _settings.CashMode;
-        CashSidebar.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        // Слева ещё колонка поставщиков — окну нужно больше места.
-        MinWidth = on ? 1040 : 780;
-        if (Width < MinWidth) Width = MinWidth;
+        UpdateAlertButton();
+        CashNav.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        Navigate(on);
         if (on) _cash.Start();
         else
         {
             _cash.Stop();
+            CashView.CloseSessions();
+            _notifications.RefreshShipments([]);
             if (CashView.IsVisible) ShowReminders();
         }
         UpdateCashSidebar();
     }
 
+    private void UpdateAlertButton()
+    {
+        var off = !_cash.Notifications.Enabled;
+        CashAlertsButton.Content = off || _cash.QuietNow ? "\uE7EE" : "\uE7ED";
+        CashAlertsButton.ToolTip = off ? "Уведомления кассы выключены. Настроить…"
+            : _cash.QuietNow ? $"Тихие часы до {_cash.Notifications.QuietUntil:HH:mm}. Настроить…"
+            : "Настроить уведомления кассы";
+    }
+
+    private void CashAlerts_Click(object sender, RoutedEventArgs e) =>
+        new ShipmentSettingsWindow(this, _cash).ShowDialog();
+
     private void UpdateCashSidebar()
     {
         if (!_settings.CashMode) return;
-        CashTotalText.Text = $"У поставщиков на балансе: {Money.Format(_cash.Total)}";
+        CashTotalText.Text = Money.Format(_cash.Total);
+        var pending = _cash.Suppliers.Sum(s => s.PendingOrders.Count);
+        CashBadge.Visibility = pending > 0 ? Visibility.Visible : Visibility.Collapsed;
+        CashBadgeText.Text = pending.ToString();
         var peers = _cash.Peers;
         CashSyncText.Text = !_cash.IsSyncing
             ? "Только этот компьютер (код кассы не задан)"
@@ -1154,6 +1239,17 @@ public partial class MainWindow : Window
 
     private void SupplierFilter_TextChanged(object sender, TextChangedEventArgs e) => UpdateCashSidebar();
 
+    private void OpenShipment(Supplier supplier, string external)
+    {
+        if (!_settings.CashMode || !_cash.Suppliers.Contains(supplier)) return;
+        ShowFromTray();
+        SupplierFilter.Clear();
+        Navigate(true);
+        SuppliersList.SelectedItem = supplier;
+        SuppliersList.ScrollIntoView(supplier);
+        CashView.ShowOrder(external);
+    }
+
     private void SuppliersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_openingSupplier || SuppliersList.SelectedItem is not Supplier supplier) return;
@@ -1162,7 +1258,11 @@ public partial class MainWindow : Window
         _openingSupplier = false;
         RemindersView.Visibility = Visibility.Collapsed;
         ChatPanel.Visibility = Visibility.Collapsed;
-        CashView.Visibility = Visibility.Visible;
+        if (CashView.Visibility != Visibility.Visible)
+        {
+            CashView.Visibility = Visibility.Visible;
+            Enter(CashView);
+        }
         CashView.Show(supplier);
     }
 
@@ -1253,7 +1353,7 @@ public partial class MainWindow : Window
     private void ContactsList_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
         var contact = (e.OriginalSource as FrameworkElement)?.DataContext as Contact;
-        if (contact == null || contact.IsEveryone)
+        if (contact == null || contact.IsEveryone || contact.IsFavorites)
         {
             e.Handled = true;
             return;
@@ -1333,9 +1433,11 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        foreach (var item in _timelines) item.Page.Dispose();
         _updates.Dispose();
         _reminders.Dispose();
         _cash.Dispose();
+        CashView.CloseSessions();
         _games.LeaveAll();
         _games.Dispose();
         _notifications.CloseAll();

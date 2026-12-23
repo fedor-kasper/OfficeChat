@@ -13,18 +13,22 @@ public sealed class ShellView : UserControl
 {
     private readonly Panel _host = new();
     private readonly List<Page> _stack = new();
+    private TopLevel? _top;
 
     /// <summary>Экран приложения (на телефоне он один).</summary>
     public static ShellView? Instance { get; private set; }
 
     public ShellView()
     {
-        Instance = this;
         Content = _host;
-        Background = Avalonia.Media.Brushes.White;
+        Background = PageHeader.Resource("CanvasBrush");
+        Foreground = PageHeader.Resource("InkBrush");
         AttachedToVisualTree += (_, _) =>
         {
-            if (TopLevel.GetTopLevel(this) is { } top)
+            Instance = this;
+            MobileSession.SessionExpired += OnSessionExpired;
+            _top = TopLevel.GetTopLevel(this);
+            if (_top is { } top)
             {
                 top.BackRequested += OnBackRequested;
                 if (top.InputPane is { } pane) pane.StateChanged += OnInputPaneChanged;
@@ -32,19 +36,22 @@ public sealed class ShellView : UserControl
             }
             UpdateInsets();
             if (_stack.Count == 0) ShowStart();
+            else Current?.OnAppearing();
         };
         DetachedFromVisualTree += (_, _) =>
         {
-            if (TopLevel.GetTopLevel(this) is { } top)
+            Current?.OnDisappearing();
+            if (_top is { } top)
             {
                 top.BackRequested -= OnBackRequested;
                 if (top.InputPane is { } pane) pane.StateChanged -= OnInputPaneChanged;
                 if (top.InsetsManager is { } insets) insets.SafeAreaChanged -= OnSafeAreaChanged;
             }
             MobileSession.SessionExpired -= OnSessionExpired;
+            _top = null;
+            if (Instance == this) Instance = null;
         };
         SizeChanged += (_, _) => UpdateInsets();
-        MobileSession.SessionExpired += OnSessionExpired;
     }
 
     public Page? Current => _stack.Count > 0 ? _stack[^1] : null;
@@ -101,7 +108,9 @@ public sealed class ShellView : UserControl
     /// <summary>Начать заново с этой страницы (после входа, выхода).</summary>
     public void SetRoot(Page page)
     {
-        foreach (var old in _stack) old.OnDisappearing();
+        Current?.OnDisappearing();
+        foreach (var overlay in _overlays.ToArray()) (overlay.Tag as Action)?.Invoke();
+        _overlays.Clear();
         _stack.Clear();
         _host.Children.Clear();
         Push(page);

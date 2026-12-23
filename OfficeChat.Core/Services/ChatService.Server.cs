@@ -74,17 +74,20 @@ public sealed partial class ChatService
 
     private async void OnServerConnected()
     {
+        if (_disposed) return;
         Log.Info("Связь с сервером есть, журнал догнан");
         ShowDeferredPopups();
         try
         {
             var accounts = await _session!.Api.AccountsAsync();
+            if (_disposed) return;
             foreach (var entry in accounts) AddServerAccount(entry);
         }
         catch (Exception ex) when (ex is HttpRequestException or ServerApiException or TaskCanceledException)
         {
             Log.Warn("Не удалось получить список сотрудников", ex);
         }
+        if (_disposed) return;
         // То, что ждало прямой доставки этим собеседникам, теперь доставит сервер.
         foreach (var item in _outbox.Where(o => IsServerPeer(o.PeerId)).ToList())
         {
@@ -101,6 +104,7 @@ public sealed partial class ChatService
 
     private void OnServerDisconnected()
     {
+        if (_disposed) return;
         Log.Info("Связь с сервером пропала — пока работаем напрямую");
         foreach (var peerId in _serverAccounts)
             if (_discovery.Find(peerId) is { } peer) peer.ServerOnline = false;
@@ -201,10 +205,13 @@ public sealed partial class ChatService
         }
     }
 
+    private bool _favoritesUnavailable;
+
     private async Task SendToServerAsync(Guid messageId)
     {
         var (contact, message) = FindOwnMessage(messageId);
         if (contact == null || message == null) return; // удалили, пока ждало
+        if (contact.IsFavorites && _favoritesUnavailable) return;
         var dto = new MessageDto
         {
             Id = message.Id,
@@ -250,6 +257,7 @@ public sealed partial class ChatService
             dto.FileId = message.ServerFileId;
         }
 
+        if (contact.IsFavorites && _favoritesUnavailable) return;
         await _connection!.OkAsync(Ops.Send, dto);
         if (message.Status is MessageStatus.Queued or MessageStatus.Sending)
         {
@@ -321,6 +329,8 @@ public sealed partial class ChatService
 
     private async Task OnServerMessageAsync(MessageDto dto)
     {
+        if (dto.GroupId is Guid id && ServerProtocol.IsFavoritesId(id) &&
+            (dto.SenderId != MyId || id != ServerProtocol.FavoritesId(MyId))) return;
         var conversation = dto.GroupId is { } groupId
             ? _groups.GetValueOrDefault(groupId)
             : dto.SenderId == MyId
@@ -662,7 +672,15 @@ public sealed partial class ChatService
             case PacketSignal when frame.Payload is { } payload:
                 // Служебные пакеты (игры) через сервер — как будто пришли напрямую.
                 var packet = payload.Deserialize<ChatPacket>();
-                if (packet == null || packet.From != from || !packet.Type.StartsWith("game-", StringComparison.Ordinal)) return;
+                if (packet == null || packet.From != from) return;
+                // Старые клиенты при подключённом сервере отправляют запрос через Signal.
+                // Файл возвращаем только на адрес, известный локальному обнаружению.
+                if (packet.Type == ChatPacket.UpdateRequest && sender.Peer is { LanOnline: true })
+                {
+                    UpdatePacketReceived?.Invoke(sender, packet);
+                    return;
+                }
+                if (!packet.Type.StartsWith("game-", StringComparison.Ordinal)) return;
                 GamePacketReceived?.Invoke(sender, packet);
                 break;
         }
@@ -681,6 +699,23 @@ public sealed partial class ChatService
 
     private void OnServerGroup(GroupDto dto)
     {
+        if (ServerProtocol.IsFavoritesId(dto.Id))
+        {
+            if (dto.Id != ServerProtocol.FavoritesId(MyId)) return;
+            if (dto.Members.Count != 1 || dto.Members[0].Id != MyId)
+            {
+                _favoritesUnavailable = true;
+                Log.Warn("Синхронизация избранного остановлена из-за неверного состава");
+                return;
+            }
+            if (!_groups.ContainsKey(dto.Id))
+            {
+                var saved = new ChatGroup { Id = dto.Id, Name = "Избранное", Members = [Me] };
+                _store.SaveGroup(saved);
+                AddGroupContact(saved);
+            }
+            return;
+        }
         var members = dto.Members.Select(m => new GroupMember(m.Id, m.Id == MyId ? _settings.DisplayName : m.DisplayName)).ToList();
         foreach (var member in dto.Members.Where(m => m.Id != MyId))
             ContactOfAccount(member.Id, member.DisplayName);

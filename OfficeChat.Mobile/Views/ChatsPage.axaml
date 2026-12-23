@@ -31,12 +31,22 @@
             </DockPanel>
         </Border>
 
+        <Button DockPanel.Dock="Top" Click="Favorites_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                Background="{StaticResource OutgoingBrush}" CornerRadius="16" Margin="12,12,12,6" Padding="16,12">
+            <DockPanel>
+                <TextBlock Text="★" DockPanel.Dock="Left" FontSize="26" Foreground="{StaticResource AccentBrush}" Margin="0,0,14,0" VerticalAlignment="Center"/>
+                <StackPanel Spacing="3">
+                    <TextBlock Text="Избранное" FontWeight="SemiBold" FontSize="17"/>
+                    <TextBlock Text="Отправить себе на компьютер" Foreground="{StaticResource MutedTextBrush}" FontSize="13" TextWrapping="Wrap"/>
+                </StackPanel>
+            </DockPanel>
+        </Button>
         <Panel>
             <ScrollViewer>
                 <ItemsControl x:Name="ContactsList">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Button IsVisible="{Binding IsConversation}" Classes="plain" Padding="16,10"
+                            <Button IsVisible="{Binding ShowInMobileList}" Classes="plain" Padding="16,10"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                     CornerRadius="0" Click="Contact_Click" ContextRequested="Contact_ContextRequested">
                                 <DockPanel>

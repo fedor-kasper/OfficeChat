@@ -45,7 +45,8 @@ public sealed class ImageThumbnailConverter : IValueConverter
         try
         {
             if (!File.Exists(path)) return null;
-            return FromBytes(File.ReadAllBytes(path), decodeWidth);
+            using var stream = File.OpenRead(path);
+            return FromStream(stream, decodeWidth);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -56,18 +57,23 @@ public sealed class ImageThumbnailConverter : IValueConverter
 
     public static BitmapImage? FromBytes(byte[] data, int decodeWidth)
     {
+        using var stream = new MemoryStream(data);
+        return FromStream(stream, decodeWidth);
+    }
+
+    private static BitmapImage? FromStream(Stream stream, int decodeWidth)
+    {
         try
         {
             // Узнаём исходную ширину, не декодируя картинку целиком:
             // маленькие изображения не растягиваем — декодируем не шире оригинала.
-            int originalWidth;
-            using (var header = new MemoryStream(data))
-                originalWidth = BitmapFrame.Create(header, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).PixelWidth;
+            var originalWidth = BitmapFrame.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).PixelWidth;
+            stream.Position = 0;
 
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
-            image.StreamSource = new MemoryStream(data);
+            image.StreamSource = stream;
             if (decodeWidth > 0 && originalWidth > decodeWidth) image.DecodePixelWidth = decodeWidth;
             image.EndInit();
             image.Freeze();
