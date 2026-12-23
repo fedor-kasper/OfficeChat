@@ -340,6 +340,8 @@
                 </Border>
                 <DockPanel DockPanel.Dock="Top" Margin="14,8,10,4">
                     <Button DockPanel.Dock="Right" Content="＋" ToolTip="Добавить поставщика" Padding="8,1" FontSize="12" Click="AddSupplier_Click" />
+                    <Button DockPanel.Dock="Right" x:Name="CashAlertsButton" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                            Margin="0,0,6,0" Padding="8,2" Click="CashAlerts_Click" AutomationProperties.Name="Уведомления кассы"/>
                     <TextBlock Text="ПОСТАВЩИКИ" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource Soft}" />
                 </DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="10,2,10,4">

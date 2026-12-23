@@ -44,7 +44,9 @@
                         <DockPanel>
                             <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                                 <Button Content="🌐 Сайт…" Padding="8,3" FontSize="12" Margin="0,0,6,0" Click="Site_Click"
-                                        ToolTip="Подключить Форум-Авто, Фаворит или Авторусь" />
+                                        ToolTip="Подключить сайт поставщика и сверять баланс" />
+                                <Button x:Name="AlertsButton" Content="Уведомления" Padding="8,3" FontSize="12" Margin="0,0,6,0"
+                                        ToolTip="Настроить звук и напоминания для этого поставщика" Click="Alerts_Click"/>
                                 <Button Content="Корректировка…" Padding="8,3" FontSize="12" Margin="0,0,6,0" Click="Correction_Click"
                                         ToolTip="Задать баланс поставщика (например, начать учёт с известной суммы)" />
                                 <Button Content="Переименовать" Padding="8,3" FontSize="12" Margin="0,0,6,0" Click="Rename_Click" />

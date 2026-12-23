@@ -59,6 +59,7 @@ public partial class CashPanel : UserControl
     public void Attach(CashService cash)
     {
         _cash = cash;
+        cash.NotificationSettingsChanged += UpdateAlertButton;
         cash.Changed += () =>
         {
             foreach (var id in _browserSessions.Keys.Where(id => !cash.Suppliers.Any(s => s.Link?.Id == id)).ToList())
@@ -109,12 +110,27 @@ public partial class CashPanel : UserControl
 
     public Supplier? Current => _supplier;
 
+    private void UpdateAlertButton()
+    {
+        if (_supplier == null || _cash == null) return;
+        AlertsButton.Content = !_cash.NotificationsEnabled(_supplier) ? "Уведомления · выкл."
+            : _cash.QuietNow ? "Уведомления · тихие часы"
+            : !_cash.Notifications.For(_supplier.Id).Sound ? "Уведомления · без звука" : "Уведомления";
+    }
+
+    private void Alerts_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cash != null && _supplier != null)
+            new ShipmentSettingsWindow(Window.GetWindow(this)!, _cash, _supplier).ShowDialog();
+    }
+
     /// <summary>Поставщика убрали из списка — показать доску напоминаний.</summary>
     public event Action? Closed;
 
     private void Refresh()
     {
         if (_supplier is not { } s) return;
+        UpdateAlertButton();
         NameText.Text = s.Name;
         BalanceText.Text = s.BalanceText;
         BalanceText.Foreground = s.Balance switch { > 0 => Green, < 0 => Red, _ => Dark };

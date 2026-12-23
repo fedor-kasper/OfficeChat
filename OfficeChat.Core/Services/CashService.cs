@@ -61,7 +61,6 @@ public sealed partial class CashService : IDisposable
     private readonly Dictionary<Guid, List<ExternalOrder>> _siteOrders = new();
     private UiTimer? _siteTimer;
     private UiTimer? _alertTimer;
-    private readonly Dictionary<Guid, Dictionary<string, DateTimeOffset?>> _alerts = new();
     public event Action<Supplier, ExternalOrder, bool>? ShipmentDue;
     public bool ManualEntry(Supplier supplier) => _store.ManualEntry(supplier.Id);
     public void SetManualEntry(Supplier supplier, bool enabled) => _store.SetManualEntry(supplier.Id, enabled);
@@ -98,6 +97,8 @@ public sealed partial class CashService : IDisposable
         _settings = settings;
         _site = site;
         _store = new CashStore(databasePath);
+        Notifications = _store.NotificationData<ShipmentSettings>("settings") is { Valid: true } options
+            ? options : new();
         _ui = context ?? SynchronizationContext.Current ?? new SynchronizationContext();
         _createTransport = transport ?? (() => new UdpCashTransport());
         foreach (var op in _store.LoadAll()) Remember(op);
@@ -110,6 +111,8 @@ public sealed partial class CashService : IDisposable
         if (_disposed) return;
         Stop();
         _siteStop = new CancellationTokenSource();
+        foreach (var supplier in Suppliers.Where(s => s.SiteLoaded))
+            if (_store.Alerts(supplier.Id) is { } saved) _alerts[supplier.Id] = saved;
         if (AutoSync)
         {
             if (ShipmentDue != null)
@@ -425,49 +428,6 @@ public sealed partial class CashService : IDisposable
         return status is "отгружен" or "отгружено" or "выдан" or "продан" or "получен"
             or "готов" or "готов к выдаче" or "готов к погрузке" or "можно забрать"
             or "передан в доставку" or "передан курьеру" or "в пути" or "доставляется";
-    }
-
-    private void ObserveShipments(Supplier supplier, DateTimeOffset now)
-    {
-        if (!_settings.CashMode || ShipmentDue == null || !Suppliers.Contains(supplier)) return;
-        // Только локальное состояние: каждое рабочее место показывает своё уведомление.
-        // Нет ключа — ещё не видели отгрузку, null — больше напоминать не нужно.
-        var saved = _alerts.GetValueOrDefault(supplier.Id) ?? _store.Alerts(supplier.Id);
-        var state = _alerts[supplier.Id] = saved ?? new();
-        var changed = saved == null;
-        foreach (var order in supplier.PendingOrders.Where(IsShipment))
-        {
-            if (state.ContainsKey(order.External)) continue;
-            changed = true;
-            if (saved == null && order.Date < now.LocalDateTime.Date &&
-                (order.ForumStatus == 100 || order.Status is "Получен" or "Выдан" or "Продан" or "Отгружен"))
-            {
-                state[order.External] = null;
-                continue;
-            }
-            ShipmentDue(supplier, order, false);
-            state[order.External] = now.AddMinutes(50);
-        }
-        if (changed) _store.SaveAlerts(supplier.Id, state);
-        CheckShipmentReminders(now);
-    }
-
-    public void CheckShipmentReminders(DateTimeOffset now)
-    {
-        if (_disposed || !_settings.CashMode || _siteStop.IsCancellationRequested || ShipmentDue == null) return;
-        foreach (var supplier in Suppliers)
-        {
-            if (!_alerts.TryGetValue(supplier.Id, out var state)) continue;
-            var changed = false;
-            foreach (var (key, due) in state.Where(p => p.Value <= now).ToList())
-            {
-                var order = supplier.PendingOrders.FirstOrDefault(o => o.External == key && IsShipment(o));
-                if (order != null) ShipmentDue(supplier, order, true);
-                state[key] = null;
-                changed = true;
-            }
-            if (changed) _store.SaveAlerts(supplier.Id, state);
-        }
     }
 
     /// <summary>Ожидающие оплаты заказы: с сайта, не раньше даты начала учёта, не аннулированные и ещё не записанные.</summary>

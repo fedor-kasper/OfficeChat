@@ -138,7 +138,12 @@ public partial class MainWindow : Window
         CashView.Closed += ShowReminders;
         _cash.Changed += UpdateCashSidebar;
         _cash.ShipmentDue += (supplier, order, repeat) =>
-            _notifications.ShowShipment(supplier, order, repeat, OpenShipment);
+            _notifications.ShowShipment(this, _cash, supplier, order, repeat, OpenShipment);
+        _cash.NotificationSettingsChanged += () =>
+        {
+            UpdateAlertButton();
+            _notifications.RefreshShipments(_cash.Suppliers.Where(s => _cash.NotificationsEnabled(s) && !_cash.QuietNow));
+        };
         _cash.Changed += () => _notifications.RefreshShipments(_cash.Suppliers);
         _cash.PeersChanged += UpdateCashSidebar;
         ApplyCashMode();
@@ -1174,6 +1179,7 @@ public partial class MainWindow : Window
     private void ApplyCashMode()
     {
         var on = _settings.CashMode;
+        UpdateAlertButton();
         CashNav.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         Navigate(on);
         if (on) _cash.Start();
@@ -1186,6 +1192,18 @@ public partial class MainWindow : Window
         }
         UpdateCashSidebar();
     }
+
+    private void UpdateAlertButton()
+    {
+        var off = !_cash.Notifications.Enabled;
+        CashAlertsButton.Content = off || _cash.QuietNow ? "\uE7EE" : "\uE7ED";
+        CashAlertsButton.ToolTip = off ? "Уведомления кассы выключены. Настроить…"
+            : _cash.QuietNow ? $"Тихие часы до {_cash.Notifications.QuietUntil:HH:mm}. Настроить…"
+            : "Настроить уведомления кассы";
+    }
+
+    private void CashAlerts_Click(object sender, RoutedEventArgs e) =>
+        new ShipmentSettingsWindow(this, _cash).ShowDialog();
 
     private void UpdateCashSidebar()
     {

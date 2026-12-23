@@ -4,26 +4,33 @@
         Width="410" SizeToContent="Height" WindowStyle="None" ResizeMode="NoResize"
         Background="Transparent" AllowsTransparency="True" Topmost="True"
         ShowActivated="False" ShowInTaskbar="False" Title="OfficeChat — касса">
-    <Border Margin="12,8" CornerRadius="12" Background="White" BorderBrush="#CBD5E1" BorderThickness="1" Padding="16,12">
+    <Border Margin="12,8" CornerRadius="14" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="16,12">
         <Border.Effect>
             <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.22" />
         </Border.Effect>
         <StackPanel>
             <DockPanel>
                 <Button DockPanel.Dock="Right" Content="✕" Padding="6,2" ToolTip="Закрыть уведомление" Click="Dismiss_Click" />
-                <TextBlock x:Name="SupplierName" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#475569"
+                <TextBlock x:Name="SupplierName" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"
                            TextTrimming="CharacterEllipsis" />
             </DockPanel>
-            <TextBlock x:Name="Headline" FontSize="17" FontWeight="SemiBold" Foreground="#132D55"
+            <TextBlock x:Name="Headline" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"
                        Margin="0,6,0,6" TextWrapping="Wrap" />
+            <TextBlock x:Name="Stale" Text="Данные ещё не обновились. Проверьте оплату." Foreground="{DynamicResource Warn}"
+                       Margin="0,0,0,6" TextWrapping="Wrap" FontSize="12"/>
             <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto">
-                <TextBlock x:Name="Orders" TextWrapping="Wrap" Foreground="#334155" FontSize="13" />
+                <TextBlock x:Name="Orders" TextWrapping="Wrap" Foreground="{DynamicResource Soft}" FontSize="13" />
             </ScrollViewer>
-            <DockPanel Margin="0,12,0,0">
-                <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Content="Открыть кассу"
-                        Padding="14,6" Background="#2163C9" Click="Open_Click" />
-                <TextBlock x:Name="Total" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#1654A0" />
+            <DockPanel Margin="0,10,0,10">
+                <TextBlock Text="К оплате" VerticalAlignment="Center" Foreground="{DynamicResource Soft}"/>
+                <TextBlock x:Name="Total" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Right" Foreground="{DynamicResource Ink}" />
             </DockPanel>
+            <UniformGrid Columns="2">
+                <Button Content="Отложить ▾" Margin="0,0,5,0" Padding="10,6" Click="Snooze_Click"
+                        ToolTip="Напомнить об этих накладных позже, если их ещё не оплатили"/>
+                <Button Style="{StaticResource FlatButton}" Content="Открыть кассу" Margin="5,0,0,0" Padding="10,8"
+                        Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}" Click="Open_Click" />
+            </UniformGrid>
         </StackPanel>
     </Border>
 </Window>

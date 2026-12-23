@@ -22,6 +22,7 @@ public sealed class CashStore : IDisposable
             CREATE TABLE IF NOT EXISTS cash_local (
                 supplier TEXT PRIMARY KEY, manual INTEGER NOT NULL DEFAULT 0, alerts TEXT
             );
+            CREATE TABLE IF NOT EXISTS cash_notifications (id TEXT PRIMARY KEY, json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS forum_orders (link TEXT PRIMARY KEY, json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS cash_site_cache (
                 supplier TEXT PRIMARY KEY, link TEXT NOT NULL, data BLOB NOT NULL
@@ -125,24 +126,39 @@ public sealed class CashStore : IDisposable
         cmd.ExecuteNonQuery();
     }
 
-    public Dictionary<string, DateTimeOffset?>? Alerts(Guid supplier)
+    internal T? NotificationData<T>(string id) where T : class
     {
+        using var cmd = _db.CreateCommand();
+        cmd.CommandText = "SELECT json FROM cash_notifications WHERE id=$id";
+        cmd.Parameters.AddWithValue("$id", id);
+        if (cmd.ExecuteScalar() is not string json) return null;
+        try { return JsonSerializer.Deserialize<T>(json); }
+        catch (JsonException ex) { Log.Warn("Касса: повреждены локальные настройки уведомлений", ex); return null; }
+    }
+
+    internal Dictionary<string, ShipmentSchedule?>? Alerts(Guid supplier)
+    {
+        if (NotificationData<Dictionary<string, ShipmentSchedule?>>(supplier.ToString()) is { } current)
+            return current;
+        // До появления настроек хранили только срок повтора, всегда через 50 минут.
         using var cmd = _db.CreateCommand();
         cmd.CommandText = "SELECT alerts FROM cash_local WHERE supplier=$id";
         cmd.Parameters.AddWithValue("$id", supplier.ToString());
-        return cmd.ExecuteScalar() is string json
-            ? JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset?>>(json) : null;
+        if (cmd.ExecuteScalar() is not string json) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset?>>(json)?
+                .ToDictionary(p => p.Key, p => p.Value is { } due ? new ShipmentSchedule(due.AddMinutes(-50)) : null);
+        }
+        catch (JsonException ex) { Log.Warn("Касса: повреждены сроки уведомлений", ex); return null; }
     }
 
-    public void SaveAlerts(Guid supplier, Dictionary<string, DateTimeOffset?> alerts)
+    internal void SaveNotificationData<T>(string id, T data)
     {
         using var cmd = _db.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO cash_local(supplier,alerts) VALUES($id,$alerts)
-            ON CONFLICT(supplier) DO UPDATE SET alerts=excluded.alerts
-            """;
-        cmd.Parameters.AddWithValue("$id", supplier.ToString());
-        cmd.Parameters.AddWithValue("$alerts", JsonSerializer.Serialize(alerts));
+        cmd.CommandText = "INSERT OR REPLACE INTO cash_notifications(id,json) VALUES($id,$json)";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(data));
         cmd.ExecuteNonQuery();
     }
 

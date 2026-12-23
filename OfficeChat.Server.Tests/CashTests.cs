@@ -156,6 +156,194 @@ public class CashTests : IDisposable
     // ---- Сайт поставщика ----
 
     [Fact]
+    public async Task Muting_is_local_and_does_not_replay_shipments_or_hide_invoices()
+    {
+        var site = new FakeSite();
+        var first = Create("desk", site: site);
+        var other = Create("other", site: site);
+        var supplier = first.AddSupplier("Фаворит");
+        first.Link(supplier, "shop", "secret", DateTime.Today, FavoritSite.Id);
+        Sync();
+        var events = new List<string>();
+        first.ShipmentDue += (_, order, _) => events.Add(order.Number);
+        other.ShipmentDue += (_, _, _) => events.Add("other");
+        first.SetNotifications(new ShipmentSettings
+        {
+            Suppliers = new() { [supplier.Id] = new(Enabled: false) }
+        });
+        site.Orders.Add(new("one", DateTime.Today, "Отгружен", 150));
+        await first.RefreshSitesAsync();
+        await other.RefreshSitesAsync();
+        Assert.Equal("other", Assert.Single(events));
+        Assert.Single(supplier.PendingOrders);
+        first.SetNotifications(new());
+        await first.RefreshSitesAsync();
+        first.CheckShipmentReminders(DateTimeOffset.UtcNow.AddHours(2));
+        Assert.Single(events);
+        site.Orders.Add(new("two", DateTime.Today, "Отгружен", 155));
+        await first.RefreshSitesAsync();
+        Assert.Equal(new[] { "other", "two" }, events);
+        first.SetNotifications(new() { Enabled = false });
+        first.SetNotifications(new());
+        first.CheckShipmentReminders(DateTimeOffset.UtcNow.AddHours(2));
+        Assert.Equal(2, events.Count);
+    }
+
+    [Fact]
+    public async Task Supplier_delay_and_sound_survive_restart_and_override_defaults()
+    {
+        var site = new FakeSite();
+        var cash = Create("desk", site: site);
+        var supplier = cash.AddSupplier("Поставщик");
+        cash.Link(supplier, "shop", "secret", DateTime.Today);
+        var events = new List<bool>();
+        cash.ShipmentDue += (_, _, repeat) => events.Add(repeat);
+        site.Orders.Add(new("one", DateTime.Today, "Отгружен", 150));
+        await cash.RefreshSitesAsync();
+        cash.SetNotifications(new()
+        {
+            Defaults = new(Repeat: false),
+            Suppliers = new() { [supplier.Id] = new(Sound: false, DelayMinutes: 12) }
+        });
+        cash.Dispose();
+        _services.Remove(cash);
+        var restarted = Create("desk", site: site);
+        restarted.ShipmentDue += (_, _, repeat) => events.Add(repeat);
+        Assert.False(restarted.Notifications.For(supplier.Id).Sound);
+        Assert.False(restarted.Notifications.For(Guid.NewGuid()).Repeat);
+        Assert.Throws<ArgumentOutOfRangeException>(() => restarted.SetNotifications(new() { Defaults = new(DelayMinutes: 0) }));
+        await restarted.RefreshSitesAsync();
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(11));
+        Assert.False(Assert.Single(events));
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(13));
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddHours(3));
+        Assert.Equal(new[] { false, true }, events);
+    }
+
+    [Fact]
+    public async Task Quiet_hours_defer_unpaid_shipments_and_snooze_replaces_the_automatic_repeat()
+    {
+        var site = new FakeSite();
+        var cash = Create("desk", site: site);
+        var supplier = cash.AddSupplier("Поставщик");
+        cash.Link(supplier, "shop", "secret", DateTime.Today);
+        var events = new List<(string, bool)>();
+        cash.ShipmentDue += (_, o, repeat) => events.Add((o.Number, repeat));
+        var clock = TimeOnly.FromDateTime(DateTime.Now);
+        var settings = new ShipmentSettings
+        {
+            Quiet = true, QuietFrom = clock.AddHours(-1), QuietUntil = clock.AddHours(1),
+            Defaults = new(DelayMinutes: 5)
+        };
+        cash.SetNotifications(settings);
+        site.Orders.Add(new("paid", DateTime.Today, "Отгружен", 150));
+        site.Orders.Add(new("open", DateTime.Today, "Отгружен", 200));
+        await cash.RefreshSitesAsync();
+        cash.RecordDelivery(supplier, 150, 150, "", site.Orders[0].External);
+        Assert.Empty(events);
+        cash.SetNotifications(settings with { Quiet = false });
+        cash.CheckShipmentReminders(DateTimeOffset.UtcNow);
+        Assert.Equal(("open", false), Assert.Single(events));
+        cash.SnoozeShipments(supplier, [site.Orders[1].External], 15);
+        cash.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(7));
+        Assert.Single(events);
+        cash.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(16));
+        cash.CheckShipmentReminders(DateTimeOffset.UtcNow.AddHours(2));
+        Assert.Equal(new[] { ("open", false), ("open", true) }, events);
+    }
+
+    [Fact]
+    public void Overnight_quiet_time_ends_at_the_selected_minute()
+    {
+        var settings = new ShipmentSettings { Quiet = true, QuietFrom = new(22, 30), QuietUntil = new(7, 0) };
+        Assert.True(settings.IsQuiet(new TimeOnly(22, 30)));
+        Assert.True(settings.IsQuiet(new TimeOnly(1, 0)));
+        Assert.False(settings.IsQuiet(new TimeOnly(7, 0)));
+    }
+
+    [Fact]
+    public async Task Manual_snooze_survives_restart_even_when_automatic_repeats_are_disabled()
+    {
+        var site = new FakeSite();
+        var cash = Create("desk", site: site);
+        cash.SetNotifications(new() { Defaults = new(Repeat: false) });
+        var events = new List<string>();
+        cash.ShipmentDue += (_, order, _) => events.Add(order.Number);
+        cash.Link(cash.AddSupplier("Поставщик"), "shop", "secret", DateTime.Today);
+        var supplier = Assert.Single(cash.Suppliers);
+        site.Orders.Add(new("one", DateTime.Today, "Отгружен", 150));
+        site.Orders.Add(new("two", DateTime.Today, "Отгружен", 200));
+        await cash.RefreshSitesAsync();
+        Assert.Equal(2, events.Count);
+        cash.SnoozeShipments(supplier, [site.Orders[0].External], 10);
+        cash.Dispose();
+        _services.Remove(cash);
+        var restarted = Create("desk", site: site);
+        restarted.ShipmentDue += (_, order, _) => events.Add(order.Number);
+        await restarted.RefreshSitesAsync();
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(9));
+        Assert.Equal(2, events.Count);
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(11));
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddHours(3));
+        Assert.Equal(new[] { "one", "two", "one" }, events);
+    }
+
+    [Fact]
+    public async Task Old_alert_deadlines_are_kept_without_repeating_the_first_notification()
+    {
+        var site = new FakeSite();
+        var cash = Create("desk", site: site);
+        var supplier = cash.AddSupplier("Поставщик");
+        cash.Link(supplier, "shop", "secret", DateTime.Today);
+        site.Orders.Add(new("one", DateTime.Today, "Отгружен", 150));
+        site.Orders.Add(new("two", DateTime.Today, "Отгружен", 200));
+        await cash.RefreshSitesAsync();
+        cash.Dispose();
+        _services.Remove(cash);
+        using (var db = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + Path.Combine(_folder, "desk.db")))
+        {
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "INSERT OR REPLACE INTO cash_local(supplier,alerts) VALUES($id,$alerts)";
+            command.Parameters.AddWithValue("$id", supplier.Id.ToString());
+            command.Parameters.AddWithValue("$alerts", System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, DateTimeOffset?>
+            {
+                [site.Orders[0].External] = DateTimeOffset.UtcNow.AddMinutes(20),
+                [site.Orders[1].External] = null
+            }));
+            command.ExecuteNonQuery();
+        }
+        var restarted = Create("desk", site: site);
+        var events = new List<(string, bool)>();
+        restarted.ShipmentDue += (_, order, repeat) => events.Add((order.Number, repeat));
+        await restarted.RefreshSitesAsync();
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(19));
+        Assert.Empty(events);
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(21));
+        Assert.Equal(("one", true), Assert.Single(events));
+    }
+
+    [Fact]
+    public async Task Cached_unpaid_shipment_can_remind_after_restart_before_next_site_response()
+    {
+        var site = new FakeSite();
+        site.Orders.Add(new("one", DateTime.Today, "Отгружен", 150));
+        var cash = Create("desk", site: site);
+        cash.ShipmentDue += (_, _, _) => { };
+        cash.Link(cash.AddSupplier("Поставщик"), "shop", "secret", DateTime.Today);
+        await cash.RefreshSitesAsync();
+        cash.Dispose();
+        _services.Remove(cash);
+        var restarted = Create("desk");
+        var events = new List<bool>();
+        restarted.ShipmentDue += (_, _, repeat) => events.Add(repeat);
+        Assert.Single(Assert.Single(restarted.Suppliers).PendingOrders);
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(51));
+        restarted.CheckShipmentReminders(DateTimeOffset.UtcNow.AddMinutes(60));
+        Assert.True(Assert.Single(events));
+    }
+
+    [Fact]
     public async Task Shipment_reminds_once_after_restart_and_keeps_manual_entry_per_supplier()
     {
         var site = new FakeSite();
